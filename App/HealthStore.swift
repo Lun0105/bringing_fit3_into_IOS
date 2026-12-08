@@ -22,9 +22,20 @@ final class HealthStore: ObservableObject {
 
     static let retentionDays = 90
 
+    /// Daily step goal for the ring.
+    @Published var stepGoal: Int {
+        didSet { UserDefaults.standard.set(stepGoal, forKey: "health.stepGoal") }
+    }
+    /// Age for heart rate zones; nil until the user sets it.
+    @Published var age: Int? {
+        didSet { UserDefaults.standard.set(age ?? 0, forKey: "health.age") }
+    }
+
     private var records: [String: HealthRecord] = [:]
     private var unreadableDays = Set<Int>()
     private var cache: [Date: DaySummary] = [:]
+    private var trendCache: [Date: DayTrend] = [:]
+    private var dayIndex: [Int: [HealthRecord]]?
     private let log = Logbook.shared
 
     private var directory: URL {
@@ -34,6 +45,10 @@ final class HealthStore: ObservableObject {
 
     private init() {
         lastRecordsAt = UserDefaults.standard.object(forKey: "health.lastRecordsAt") as? Date
+        let goal = UserDefaults.standard.integer(forKey: "health.stepGoal")
+        stepGoal = goal > 0 ? goal : 6000
+        let savedAge = UserDefaults.standard.integer(forKey: "health.age")
+        age = savedAge > 0 ? savedAge : nil
         load()
         NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -75,6 +90,8 @@ final class HealthStore: ObservableObject {
             try write(days: dirty, from: next)
             records = next
             cache = [:]
+            trendCache = [:]
+            dayIndex = nil
             revision += 1
             recordCount = records.count
             log.add("健康資料：收到 \(incoming.count) 筆，新增或更新 \(changed) 筆")
@@ -91,13 +108,46 @@ final class HealthStore: ObservableObject {
     func summary(for day: Date) -> DaySummary {
         let start = Calendar.current.startOfDay(for: day)
         if let hit = cache[start] { return hit }
-        // Sleep that ends on this day can start up to 36 hours before it ends.
-        let from = start.addingTimeInterval(-2 * 86_400), to = start.addingTimeInterval(2 * 86_400)
-        let nearby = records.values.filter { $0.latestDate >= from && $0.latestDate <= to }
-        let result = HealthDaySummarizer.summary(of: Array(nearby), day: start, calendar: .current)
+        // Records are indexed by the UTC day of their start. Sleep that ends on this day can start
+        // up to 36 hours earlier, so look from three days before to one day after.
+        let index = currentIndex()
+        let first = Self.utcDay(start.addingTimeInterval(-3 * 86_400))
+        let last = Self.utcDay(start.addingTimeInterval(2 * 86_400))
+        let nearby = (first...last).flatMap { index[$0] ?? [] }
+        let result = HealthDaySummarizer.summary(of: nearby, day: start, calendar: .current)
         cache[start] = result
         return result
     }
+
+    /// Trend points for every local day in `[from, to]`.
+    func trends(from: Date, to: Date) -> [DayTrend] {
+        let calendar = Calendar.current
+        var out: [DayTrend] = []
+        var day = calendar.startOfDay(for: from)
+        let end = calendar.startOfDay(for: to)
+        while day <= end {
+            if let hit = trendCache[day] {
+                out.append(hit)
+            } else {
+                let trend = DayTrend(summary(for: day))
+                trendCache[day] = trend
+                out.append(trend)
+            }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return out
+    }
+
+    private func currentIndex() -> [Int: [HealthRecord]] {
+        if let dayIndex { return dayIndex }
+        var built: [Int: [HealthRecord]] = [:]
+        for record in records.values { built[Self.fileDay(record), default: []].append(record) }
+        dayIndex = built
+        return built
+    }
+
+    private static func utcDay(_ date: Date) -> Int { Int(floor(date.timeIntervalSince1970 / 86_400)) }
 
     /// The oldest local day that still has records, for the day picker.
     var earliestDay: Date? {
@@ -114,7 +164,7 @@ final class HealthStore: ObservableObject {
         case .sleep(let e): anchor = e.start
         case .sleepStage(let s): anchor = s.start
         }
-        return Int(floor(anchor.timeIntervalSince1970 / 86_400))
+        return utcDay(anchor)
     }
 
     private func fileURL(day: Int) -> URL { directory.appendingPathComponent("day-\(day).json") }
@@ -163,6 +213,8 @@ final class HealthStore: ObservableObject {
         unreadableDays = unreadable
         recordCount = loaded.count
         cache = [:]
+        trendCache = [:]
+        dayIndex = nil
         if unreadable.isEmpty {
             loadError = nil
         } else {

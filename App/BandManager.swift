@@ -91,6 +91,10 @@ final class BandManager: NSObject, ObservableObject {
     @Published private(set) var battery: BatteryCodec.Reading?
     @Published private(set) var lastResult = ""
     @Published private(set) var healthStatus = ""
+    @Published private(set) var faces: [WatchFaceCodec.Face] = []
+    @Published private(set) var facesLoading = false
+    @Published private(set) var facePending: WatchFaceCodec.Face?
+    @Published private(set) var faceStatus = ""
 
     var isReady: Bool { phase == .ready && notificationsReady }
     var hasSavedBand: Bool { savedPeripheralId != nil }
@@ -132,6 +136,7 @@ final class BandManager: NSObject, ObservableObject {
     // MARK: Health
     private let largeData = HealthLargeDataReceiver()
     private var healthCapabilityReady = false
+    private var faceRequestToken = 0
     private var healthProbePending = false
     private var pendingHealthRequestAt: Date?
     private var healthTimer: Timer?
@@ -350,6 +355,82 @@ final class BandManager: NSObject, ObservableObject {
         }
     }
 
+    // MARK: Watch faces (service 6)
+
+    /// Asks the band for its installed faces. Only installed faces can be selected over BLE.
+    func loadWatchFaces() {
+        guard sapReady, setupStage == .complete else {
+            faceStatus = "請先連線手環"
+            return
+        }
+        faceRequestToken += 1
+        let token = faceRequestToken
+        facesLoading = true
+        faceStatus = ""
+        send(service: SapService.watchface, WatchFaceCodec.allFacesInfoRequest)
+        let gen = generation
+        after(3, gen) { me in
+            // Some firmware may only answer the plain list request.
+            guard me.facesLoading, me.faceRequestToken == token else { return }
+            me.send(service: SapService.watchface, WatchFaceCodec.installedFacesRequest)
+        }
+        after(8, gen) { me in
+            guard me.facesLoading, me.faceRequestToken == token else { return }
+            me.facesLoading = false
+            me.faceStatus = "手環沒有回傳錶面清單"
+        }
+    }
+
+    func selectWatchFace(_ face: WatchFaceCodec.Face) {
+        guard sapReady, setupStage == .complete else {
+            faceStatus = "請先連線手環"
+            return
+        }
+        guard facePending == nil, faces.contains(face) else { return }
+        guard let packet = WatchFaceCodec.setCurrentFaceRequest(face) else {
+            faceStatus = "這個錶面無法從 App 切換，請在手環上長按錶面來切換"
+            return
+        }
+        facePending = face
+        faceStatus = "正在切換錶面…"
+        send(service: SapService.watchface, packet)
+        let gen = generation
+        after(8, gen) { me in
+            guard me.facePending == face else { return }
+            me.facePending = nil
+            me.faceStatus = "手環沒有確認切換"
+        }
+    }
+
+    private func handleWatchFace(_ message: [UInt8]) {
+        if let info = WatchFaceCodec.parseAllFacesInfo(message) {
+            faces = info.faces
+            facesLoading = false
+            faceRequestToken += 1
+        } else if let list = WatchFaceCodec.parseInstalledFaces(message) {
+            faces = list
+            facesLoading = false
+            faceRequestToken += 1
+        } else if let selected = WatchFaceCodec.parseSetCurrentFaceResponse(message) {
+            guard let pending = facePending,
+                  pending.wireId == selected.wireId, pending.sampler == selected.sampler else { return }
+            facePending = nil
+            faceStatus = "已切換錶面"
+            log.add("已切換錶面：\(pending.faceId)")
+            let gen = generation
+            after(0.35, gen) { $0.loadWatchFaces() }   // confirm with a fresh list
+        } else if let header = SAHeader(message), header.type == SAHeader.response, facesLoading {
+            if header.id == 0 {
+                // Full info not understood: try the plain list instead.
+                send(service: SapService.watchface, WatchFaceCodec.installedFacesRequest)
+            } else if header.id == 1 {
+                facesLoading = false
+                faceRequestToken += 1
+                faceStatus = "手環回傳的錶面清單格式無法辨識（請分享紀錄）"
+            }
+        }
+    }
+
     // MARK: Health (service 10)
 
     /// Starts (or continues) a health data exchange.
@@ -508,6 +589,10 @@ final class BandManager: NSObject, ObservableObject {
         writeToken += 1
         subscribeAttempts = 0
         healthCapabilityReady = false
+        faceRequestToken += 1
+        facesLoading = false
+        facePending = nil
+        faces = []
         healthProbePending = false
         pendingHealthRequestAt = nil
         callRinging = false
@@ -610,6 +695,8 @@ final class BandManager: NSObject, ObservableObject {
             if let action = CallCodec.parseBandAction(message) { handleCallAction(action) }
         case SapService.health:
             handleHealth(message)
+        case SapService.watchface:
+            handleWatchFace(message)
         default:
             break
         }

@@ -65,6 +65,8 @@ public struct DaySummary: Equatable {
     public let spo2: [VitalSample]
     public let stress: [VitalSample]
     public let sleeps: [SleepSummary]    // episodes that END on this day, sorted by start
+    public let stepIntervals: [StepInterval]   // starting on this day, sorted by start
+    public let sleepWindows: [SleepEpisode]    // every episode overlapping this day (for "awake" checks)
 
     public var hasAnyData: Bool {
         steps > 0 || !heartRates.isEmpty || !spo2.isEmpty || !stress.isEmpty || !sleeps.isEmpty
@@ -107,6 +109,7 @@ public enum HealthDaySummarizer {
         var hourly = [Int](repeating: 0, count: 24)
         var hr: [VitalSample] = [], o2: [VitalSample] = [], stress: [VitalSample] = []
         var episodes: [SleepEpisode] = []   // stages alone (no episode record yet) are not shown
+        var intervals: [StepInterval] = []
         var stages: [SleepStage] = []
 
         for record in records {
@@ -117,6 +120,7 @@ public enum HealthDaySummarizer {
                 kcal += s.kilocalories
                 activeMillis += s.durationMillis
                 hourly[calendar.component(.hour, from: s.start)] += s.steps
+                intervals.append(s)
             case .heartRate(let v) where inDay(v.date): hr.append(v)
             case .spo2(let v) where inDay(v.date): o2.append(v)
             case .stress(let v) where inDay(v.date): stress.append(v)
@@ -136,7 +140,9 @@ public enum HealthDaySummarizer {
                           heartRates: hr.sorted { $0.date < $1.date },
                           spo2: o2.sorted { $0.date < $1.date },
                           stress: stress.sorted { $0.date < $1.date },
-                          sleeps: sleeps)
+                          sleeps: sleeps,
+                          stepIntervals: intervals.sorted { $0.start < $1.start },
+                          sleepWindows: episodes.filter { $0.start < end && $0.end > start }.sorted { $0.start < $1.start })
     }
 }
 

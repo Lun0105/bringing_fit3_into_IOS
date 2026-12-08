@@ -2,264 +2,393 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
 import Charts
-import UIKit
 import Fit3Kit
 
-/// The band's health data for one day: activity, heart rate, SpO2, stress and sleep.
+/// Health data: a day view (step ring, summary tiles, timeline) and week/month trends.
 struct HealthView: View {
+    enum Scope: String, CaseIterable, Identifiable {
+        case day = "日", week = "週", month = "月"
+        var id: String { rawValue }
+    }
+
     @EnvironmentObject var health: HealthStore
     @EnvironmentObject var band: BandManager
+    @State private var scope: Scope = .day
     @State private var day = Calendar.current.startOfDay(for: Date())
-    @State private var selectedHour: Date?
-    @State private var selectedHeartRate: Date?
+    @State private var anchor = Date()
 
-    private var calendar: Calendar { .current }
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Picker("範圍", selection: $scope) {
+                    ForEach(Scope.allCases) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                switch scope {
+                case .day:
+                    DayDashboard(day: $day)
+                case .week:
+                    TrendView(period: .weekOfYear, anchor: $anchor)
+                case .month:
+                    TrendView(period: .month, anchor: $anchor)
+                }
+
+                SyncCard()
+            }
+            .padding()
+        }
+        .background(Palette.page)
+        .navigationTitle("健康資料")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: - Day
+
+struct DayDashboard: View {
+    @EnvironmentObject var health: HealthStore
+    @Binding var day: Date
+    @State private var editingGoal = false
 
     var body: some View {
         let summary = health.summary(for: day)
-        List {
-            dayPicker
-            if !summary.hasAnyData {
-                Section {
-                    Text("這一天沒有手環資料。").foregroundStyle(.secondary)
+        VStack(spacing: 16) {
+            DayNavigator(day: $day)
+            ringCard(summary)
+            tiles(summary)
+            timelineCard(summary)
+        }
+        .sheet(isPresented: $editingGoal) {
+            StepGoalSheet().environmentObject(health)
+        }
+    }
+
+    private func ringCard(_ s: DaySummary) -> some View {
+        Card {
+            HStack(spacing: 20) {
+                Button {
+                    editingGoal = true
+                } label: {
+                    StepRing(steps: s.steps, goal: health.stepGoal)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("點一下修改每日步數目標")
+
+                VStack(alignment: .leading, spacing: 12) {
+                    StatView(title: "距離", value: Fmt.km(s.distanceMeters), unit: "公里")
+                    StatView(title: "活動熱量", value: "\(Int(s.kilocalories.rounded()))", unit: "大卡")
+                    StatView(title: "活動時間", value: "\(s.activeMinutes)", unit: "分鐘")
                 }
             }
-            activitySection(summary)
-            if !summary.heartRates.isEmpty { heartRateSection(summary.heartRates) }
-            if !summary.spo2.isEmpty { spo2Section(summary.spo2) }
-            if !summary.stress.isEmpty { stressSection(summary.stress) }
-            sleepSection(summary)
-            syncSection
-        }
-        .navigationTitle("健康資料")
-        .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: day) { _, _ in
-            selectedHour = nil
-            selectedHeartRate = nil
-        }
-    }
-
-    // MARK: Day
-
-    private var today: Date { calendar.startOfDay(for: Date()) }
-    private var earliest: Date {
-        let limit = calendar.date(byAdding: .day, value: -HealthStore.retentionDays, to: today)!
-        return max(limit, min(health.earliestDay ?? today, today))
-    }
-
-    private var dayPicker: some View {
-        Section {
-            HStack {
-                Button { move(-1) } label: { Image(systemName: "chevron.left") }
-                    .disabled(day <= earliest)
-                    .accessibilityLabel("前一天")
-                Spacer()
-                Text(Self.dayTitle(day, calendar: calendar)).font(.headline)
-                Spacer()
-                Button { move(1) } label: { Image(systemName: "chevron.right") }
-                    .disabled(day >= today)
-                    .accessibilityLabel("後一天")
-            }
-            .buttonStyle(.borderless)
-        }
-    }
-
-    private func move(_ days: Int) {
-        if let next = calendar.date(byAdding: .day, value: days, to: day) {
-            day = min(max(calendar.startOfDay(for: next), earliest), today)
-        }
-    }
-
-    private var dayEnd: Date { calendar.date(byAdding: .day, value: 1, to: day)! }
-
-    // MARK: Activity
-
-    private func activitySection(_ s: DaySummary) -> some View {
-        Section("活動") {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                GridRow {
-                    stat("步數", s.steps.formatted(), "")
-                    stat("距離", String(format: "%.2f", s.distanceMeters / 1000), "公里")
-                }
-                GridRow {
-                    stat("活動熱量", String(format: "%.0f", s.kilocalories), "大卡")
-                    stat("活動時間", "\(s.activeMinutes)", "分鐘")
-                }
-            }
-            .padding(.vertical, 4)
-
             if s.steps > 0 {
-                let hours = (0..<24).map { HourSteps(hour: calendar.date(byAdding: .hour, value: $0, to: day)!,
-                                                     steps: s.hourlySteps[$0]) }
-                Chart {
-                    ForEach(hours) { item in
-                        BarMark(x: .value("時間", item.hour, unit: .hour), y: .value("步數", item.steps))
-                            .foregroundStyle(Palette.steps)
-                            .cornerRadius(2)
-                    }
-                    if let selectedHour,
-                       let hit = hours.first(where: { calendar.isDate($0.hour, equalTo: selectedHour, toGranularity: .hour) }) {
-                        RuleMark(x: .value("時間", hit.hour, unit: .hour))
-                            .foregroundStyle(Color.secondary.opacity(0.4))
-                            .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                                callout(Self.hourRange(hit.hour, calendar: calendar), "\(hit.steps) 步")
-                            }
-                    }
-                }
-                .chartXScale(domain: day...dayEnd)
-                .chartXAxis { hourAxis }
-                .chartYAxis { leadingAxis }
-                .chartXSelection(value: $selectedHour)
-                .frame(height: 170)
-                .accessibilityLabel("每小時步數")
+                HourlyStepsChart(day: s.day, hourly: s.hourlySteps)
             }
         }
     }
 
-    // MARK: Vitals
+    private func tiles(_ s: DaySummary) -> some View {
+        let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        return LazyVGrid(columns: columns, spacing: 12) {
+            NavigationLink {
+                HeartRateDetailView(day: s.day)
+            } label: {
+                SummaryTile(icon: "heart.fill", tint: Palette.heart, title: "心率",
+                            value: s.heartRates.last.map { "\($0.value)" } ?? "—", unit: "bpm",
+                            detail: Self.rangeText(s.heartRates, unit: "bpm") ?? "沒有資料")
+            }
+            NavigationLink {
+                SleepDetailView(day: s.day)
+            } label: {
+                SummaryTile(icon: "bed.double.fill", tint: Palette.rem, title: "睡眠",
+                            value: s.sleeps.isEmpty ? "—" : Fmt.duration(s.totalSleepMinutes), unit: "",
+                            detail: Self.sleepDetail(s))
+            }
+            NavigationLink {
+                VitalDetailView(kind: .spo2, day: s.day)
+            } label: {
+                SummaryTile(icon: "drop.fill", tint: Palette.spo2, title: "血氧",
+                            value: Self.average(s.spo2).map { "\($0)" } ?? "—", unit: "%",
+                            detail: Self.rangeText(s.spo2, unit: "%") ?? "沒有資料")
+            }
+            NavigationLink {
+                VitalDetailView(kind: .stress, day: s.day)
+            } label: {
+                SummaryTile(icon: "waveform.path.ecg", tint: Palette.stress, title: "壓力",
+                            value: Self.average(s.stress).map { "\($0)" } ?? "—", unit: "",
+                            detail: Self.rangeText(s.stress, unit: "") ?? "沒有資料")
+            }
+        }
+        .buttonStyle(.plain)
+    }
 
-    private func heartRateSection(_ samples: [VitalSample]) -> some View {
-        let values = samples.map(\.value)
-        return Section("心率") {
+    private func timelineCard(_ s: DaySummary) -> some View {
+        let events = TimelineEvent.timeline(for: s)
+        return Card(title: "時間軸") {
+            if events.isEmpty {
+                Text("這一天還沒有活動或睡眠紀錄。").font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(events.enumerated()), id: \.offset) { index, event in
+                        TimelineRow(event: event, isLast: index == events.count - 1)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Text
+
+    static func average(_ samples: [VitalSample]) -> Int? {
+        guard !samples.isEmpty else { return nil }
+        let total = samples.reduce(0) { $0 + $1.value }
+        return Int((Double(total) / Double(samples.count)).rounded())
+    }
+
+    static func rangeText(_ samples: [VitalSample], unit: String) -> String? {
+        guard let low = samples.map(\.value).min(), let high = samples.map(\.value).max() else { return nil }
+        let suffix = unit.isEmpty ? "" : " \(unit)"
+        return low == high ? "\(low)\(suffix)" : "\(low)–\(high)\(suffix)"
+    }
+
+    static func sleepDetail(_ s: DaySummary) -> String {
+        guard let main = s.sleeps.filter(\.isNight).max(by: { $0.asleepMinutes < $1.asleepMinutes })
+                ?? s.sleeps.max(by: { $0.asleepMinutes < $1.asleepMinutes }) else { return "沒有紀錄" }
+        return "\(Fmt.time(main.episode.start))–\(Fmt.time(main.episode.end))"
+    }
+}
+
+struct DayNavigator: View {
+    @EnvironmentObject var health: HealthStore
+    @Binding var day: Date
+
+    var body: some View {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let earliest = health.earliestAllowedDay
+        HStack {
+            Button {
+                move(-1, earliest: earliest, today: today)
+            } label: {
+                Image(systemName: "chevron.left").padding(8)
+            }
+            .disabled(day <= earliest)
+            .accessibilityLabel("前一天")
+
+            Spacer()
+            Text(Fmt.dayTitle(day)).font(.headline)
+            Spacer()
+
+            Button {
+                move(1, earliest: earliest, today: today)
+            } label: {
+                Image(systemName: "chevron.right").padding(8)
+            }
+            .disabled(day >= today)
+            .accessibilityLabel("後一天")
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func move(_ days: Int, earliest: Date, today: Date) {
+        let calendar = Calendar.current
+        guard let next = calendar.date(byAdding: .day, value: days, to: day) else { return }
+        day = min(max(calendar.startOfDay(for: next), earliest), today)
+    }
+}
+
+struct StepRing: View {
+    let steps: Int
+    let goal: Int
+
+    var body: some View {
+        let progress = goal > 0 ? Double(steps) / Double(goal) : 0
+        ZStack {
+            Circle()
+                .stroke(Palette.steps.opacity(0.18), lineWidth: 16)
+            Circle()
+                .trim(from: 0, to: min(progress, 1))
+                .stroke(Palette.steps, style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            VStack(spacing: 2) {
+                Text(steps.formatted()).font(.title2.weight(.bold)).monospacedDigit()
+                Text("/ \(goal.formatted()) 步").font(.caption).foregroundStyle(.secondary)
+                if progress >= 1 {
+                    Text("已達成").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: 140, height: 140)
+        .padding(4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("步數 \(steps)，目標 \(goal)")
+    }
+}
+
+struct HourlyStepsChart: View {
+    let day: Date
+    let hourly: [Int]
+    @State private var selected: Date?
+
+    private struct Hour: Identifiable {
+        let start: Date
+        let steps: Int
+        var id: Date { start }
+    }
+
+    var body: some View {
+        let calendar = Calendar.current
+        let end = calendar.date(byAdding: .day, value: 1, to: day) ?? day
+        let hours: [Hour] = (0..<24).compactMap { h in
+            calendar.date(byAdding: .hour, value: h, to: day).map { Hour(start: $0, steps: hourly[h]) }
+        }
+        let hit: Hour? = selected.flatMap { sel in
+            hours.first { calendar.isDate($0.start, equalTo: sel, toGranularity: .hour) }
+        }
+        Chart {
+            ForEach(hours) { item in
+                BarMark(x: .value("時間", item.start, unit: .hour), y: .value("步數", item.steps))
+                    .foregroundStyle(Palette.steps)
+                    .cornerRadius(2)
+            }
+            if let hit {
+                RuleMark(x: .value("時間", hit.start, unit: .hour))
+                    .foregroundStyle(Color.secondary.opacity(0.4))
+                    .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+                        ChartCallout(title: Self.hourRange(hit.start), value: "\(hit.steps) 步")
+                    }
+            }
+        }
+        .chartXScale(domain: day...end)
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .hour, count: 6)) { _ in
+                AxisGridLine().foregroundStyle(Palette.grid)
+                AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)))
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading) { _ in
+                AxisGridLine().foregroundStyle(Palette.grid)
+                AxisValueLabel()
+            }
+        }
+        .chartXSelection(value: $selected)
+        .frame(height: 140)
+        .accessibilityLabel("每小時步數")
+    }
+
+    static func hourRange(_ start: Date) -> String {
+        let h = Calendar.current.component(.hour, from: start)
+        return String(format: "%02d:00–%02d:00", h, (h + 1) % 24)
+    }
+}
+
+struct SummaryTile: View {
+    let icon: String
+    let tint: Color
+    let title: String
+    let value: String
+    let unit: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
-                stat("最低", "\(values.min()!)", "bpm")
-                stat("平均", "\(values.reduce(0, +) / values.count)", "bpm")
-                stat("最高", "\(values.max()!)", "bpm")
+                Label {
+                    Text(title)
+                } icon: {
+                    Image(systemName: icon).foregroundStyle(tint)
+                }
+                .font(.subheadline.weight(.semibold))
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
             }
-            Chart {
-                ForEach(samples, id: \.date) { s in
-                    LineMark(x: .value("時間", s.date), y: .value("心率", s.value))
-                        .foregroundStyle(Palette.heart)
-                        .lineStyle(StrokeStyle(lineWidth: 2))
-                        .interpolationMethod(.monotone)
-                }
-                if samples.count == 1, let only = samples.first {
-                    PointMark(x: .value("時間", only.date), y: .value("心率", only.value)).foregroundStyle(Palette.heart)
-                }
-                if let selectedHeartRate, let hit = nearest(samples, to: selectedHeartRate) {
-                    RuleMark(x: .value("時間", hit.date)).foregroundStyle(Color.secondary.opacity(0.4))
-                    PointMark(x: .value("時間", hit.date), y: .value("心率", hit.value))
-                        .foregroundStyle(Palette.heart).symbolSize(70)
-                        .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                            callout(Self.time(hit.date), "\(hit.value) bpm")
-                        }
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value).font(.title2.weight(.bold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                if !unit.isEmpty {
+                    Text(unit).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .chartXScale(domain: day...dayEnd)
-            .chartXAxis { hourAxis }
-            .chartYScale(domain: max(0, values.min()! - 10)...(values.max()! + 10))
-            .chartYAxis { leadingAxis }
-            .chartXSelection(value: $selectedHeartRate)
-            .frame(height: 170)
-            .accessibilityLabel("心率變化")
+            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+struct TimelineRow: View {
+    let event: TimelineEvent
+    let isLast: Bool
+
+    private struct RowContent {
+        let icon: String
+        let tint: Color
+        let title: String
+        let detail: String
+    }
+
+    private var content: RowContent {
+        switch event {
+        case .wake(let s):
+            let title = s.isNight ? "起床" : "小睡結束"
+            let detail = "睡了 \(Fmt.duration(s.asleepMinutes))（\(Fmt.time(s.episode.start)) 入睡）"
+            return RowContent(icon: s.isNight ? "sun.max.fill" : "moon.zzz.fill", tint: Palette.rem,
+                           title: title, detail: detail)
+        case .activity(let a):
+            let minutes = max(1, Int(a.end.timeIntervalSince(a.start) / 60))
+            return RowContent(icon: "figure.walk", tint: Palette.steps, title: "活動 \(minutes) 分鐘",
+                           detail: "\(a.steps.formatted()) 步・\(Fmt.km(a.distanceMeters)) 公里")
+        case .peakHeartRate(let v):
+            return RowContent(icon: "heart.fill", tint: Palette.heart, title: "今日最高心率",
+                           detail: "\(v.value) bpm")
         }
     }
 
-    private func spo2Section(_ samples: [VitalSample]) -> some View {
-        let values = samples.map(\.value)
-        return Section("血氧") {
-            HStack {
-                stat("最低", "\(values.min()!)", "%")
-                stat("平均", "\(values.reduce(0, +) / values.count)", "%")
-                stat("最高", "\(values.max()!)", "%")
-            }
-            ForEach(samples.reversed(), id: \.date) { s in
-                LabeledContent(Self.time(s.date), value: "\(s.value)%")
-            }
-        }
-    }
-
-    private func stressSection(_ samples: [VitalSample]) -> some View {
-        let values = samples.map(\.value)
-        return Section {
-            HStack {
-                stat("最低", "\(values.min()!)", "")
-                stat("平均", "\(values.reduce(0, +) / values.count)", "")
-                stat("最高", "\(values.max()!)", "")
-            }
-            ForEach(samples.reversed(), id: \.date) { s in
-                LabeledContent(Self.time(s.date), value: "\(s.value)")
-            }
-        } header: {
-            Text("壓力")
-        } footer: {
-            Text("手環的壓力指數，0–100，越高代表壓力越大。")
-        }
-    }
-
-    // MARK: Sleep
-
-    @ViewBuilder
-    private func sleepSection(_ s: DaySummary) -> some View {
-        if s.sleeps.isEmpty {
-            Section("睡眠") {
-                Text("這一天沒有睡眠紀錄（睡眠算在醒來的那一天）。").foregroundStyle(.secondary)
-            }
-        } else {
-            Section {
-                LabeledContent("總睡眠", value: Self.duration(s.totalSleepMinutes))
-            } header: {
-                Text("睡眠")
-            } footer: {
-                Text("睡眠算在醒來的那一天。")
-            }
-            ForEach(s.sleeps, id: \.episode.id) { sleep in
-                sleepEpisode(sleep)
-            }
-        }
-    }
-
-    private func sleepEpisode(_ sleep: SleepSummary) -> some View {
-        Section {
-            LabeledContent(sleep.isNight ? "夜間睡眠" : "小睡",
-                           value: "\(Self.time(sleep.episode.start)) – \(Self.time(sleep.episode.end))")
-            LabeledContent("睡著", value: Self.duration(sleep.asleepMinutes))
-            if let score = sleep.episode.score { LabeledContent("睡眠分數", value: "\(score)") }
-            if !sleep.stages.isEmpty {
-                Chart(Array(sleep.stages.enumerated()), id: \.offset) { _, stage in
-                    RectangleMark(xStart: .value("開始", stage.start), xEnd: .value("結束", stage.end),
-                                  y: .value("階段", stage.kind.label))
-                        .foregroundStyle(by: .value("階段", stage.kind.label))
-                }
-                .chartForegroundStyleScale(domain: SleepStage.Kind.displayOrder.map(\.label),
-                                           range: SleepStage.Kind.displayOrder.map(\.color))
-                .chartYScale(domain: SleepStage.Kind.displayOrder.map(\.label))
-                .chartXScale(domain: sleep.episode.start...sleep.episode.end)
-                .chartLegend(.hidden)   // the y axis already names every row
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 4)) { value in
-                        AxisGridLine().foregroundStyle(Color.secondary.opacity(0.2))
-                        AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())
-                    }
-                }
-                .frame(height: 150)
-                .accessibilityLabel("睡眠階段")
-
-                ForEach(SleepStage.Kind.displayOrder, id: \.self) { kind in
-                    LabeledContent {
-                        Text(Self.duration(sleep.minutes(kind)))
-                    } label: {
-                        HStack(spacing: 8) {
-                            RoundedRectangle(cornerRadius: 2).fill(kind.color).frame(width: 10, height: 10)
-                            Text(kind.label)
-                        }
-                    }
-                }
-                LabeledContent("醒來次數", value: "\(sleep.awakenings)")
-                if !sleep.stagesComplete {
-                    Text("睡眠階段資料不完整，「睡著」以整段睡眠時間計算。")
-                        .font(.footnote).foregroundStyle(.secondary)
+    var body: some View {
+        let c = content
+        HStack(alignment: .top, spacing: 12) {
+            Text(Fmt.time(event.date))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 42, alignment: .leading)
+                .padding(.top, 6)
+            VStack(spacing: 0) {
+                Image(systemName: c.icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(c.tint)
+                    .frame(width: 28, height: 28)
+                    .background(c.tint.opacity(0.15), in: Circle())
+                if !isLast {
+                    Rectangle().fill(Palette.grid).frame(width: 2).frame(minHeight: 18)
                 }
             }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(c.title).font(.subheadline.weight(.semibold))
+                Text(c.detail).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.top, 4)
+            .padding(.bottom, isLast ? 0 : 12)
+            Spacer(minLength: 0)
         }
+        .accessibilityElement(children: .combine)
     }
+}
 
-    // MARK: Sync
+// MARK: - Sync and settings
 
-    private var syncSection: some View {
-        Section {
+struct SyncCard: View {
+    @EnvironmentObject var health: HealthStore
+    @EnvironmentObject var band: BandManager
+
+    var body: some View {
+        Card(title: "同步") {
             if let at = health.lastRecordsAt {
-                LabeledContent("上次收到資料", value: ContentView.short(at))
+                Text("上次收到資料：\(ContentView.short(at))").font(.subheadline)
             }
             if !band.healthStatus.isEmpty {
                 Text(band.healthStatus).font(.footnote).foregroundStyle(.secondary)
@@ -268,140 +397,38 @@ struct HealthView: View {
                 Text(error).font(.footnote).foregroundStyle(.orange)
             }
             Button("立即同步健康資料") { band.requestHealthSync() }
+                .buttonStyle(.bordered)
                 .disabled(band.phase != .ready)
-        } footer: {
-            Text("資料只存在這支 iPhone 的 App 裡，保留 \(HealthStore.retentionDays) 天。手環上已有的舊資料，會在第一次同步時一併傳來。")
+            Text("資料只存在這支 iPhone 的 App 裡，保留 \(HealthStore.retentionDays) 天。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
+}
 
-    // MARK: Pieces
+struct StepGoalSheet: View {
+    @EnvironmentObject var health: HealthStore
+    @Environment(\.dismiss) private var dismiss
 
-    private func stat(_ title: String, _ value: String, _ unit: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value).font(.title3.weight(.semibold)).monospacedDigit()
-                if !unit.isEmpty { Text(unit).font(.caption).foregroundStyle(.secondary) }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Stepper(value: $health.stepGoal, in: 1000...50000, step: 500) {
+                        Text("\(health.stepGoal.formatted()) 步").monospacedDigit()
+                    }
+                } footer: {
+                    Text("圓環會顯示今天的步數離目標還有多少。預設 6,000 步。")
+                }
+            }
+            .navigationTitle("每日步數目標")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func callout(_ title: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text(value).font(.caption.weight(.semibold))
-        }
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
-    }
-
-    private var leadingAxis: some AxisContent {
-        AxisMarks(position: .leading) { _ in
-            AxisGridLine().foregroundStyle(Color.secondary.opacity(0.2))
-            AxisValueLabel()
-        }
-    }
-
-    private var hourAxis: some AxisContent {
-        AxisMarks(values: .stride(by: .hour, count: 6)) { _ in
-            AxisGridLine().foregroundStyle(Color.secondary.opacity(0.2))
-            AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)))
-        }
-    }
-
-    private func nearest(_ samples: [VitalSample], to date: Date) -> VitalSample? {
-        samples.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
-    }
-
-    // MARK: Formatting
-
-    static func dayTitle(_ day: Date, calendar: Calendar) -> String {
-        if calendar.isDateInToday(day) { return "今天" }
-        if calendar.isDateInYesterday(day) { return "昨天" }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_Hant_TW")
-        f.dateFormat = "M月d日 EEEE"
-        return f.string(from: day)
-    }
-
-    static func time(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_Hant_TW")
-        f.dateFormat = "HH:mm"
-        return f.string(from: date)
-    }
-
-    static func hourRange(_ hour: Date, calendar: Calendar) -> String {
-        let h = calendar.component(.hour, from: hour)
-        return String(format: "%02d:00–%02d:00", h, (h + 1) % 24)
-    }
-
-    static func duration(_ minutes: Int) -> String {
-        minutes >= 60 ? "\(minutes / 60) 小時 \(minutes % 60) 分" : "\(minutes) 分"
-    }
-}
-
-private struct HourSteps: Identifiable {
-    let hour: Date
-    let steps: Int
-    var id: Date { hour }
-}
-
-// MARK: - Colors
-
-/// Validated categorical steps for the light and dark surfaces (worst adjacent CVD ΔE 22.2 light,
-/// 15.1 dark). The light orange and aqua are below 3:1 on white, so every sleep row is also named
-/// on the axis and listed with its minutes.
-enum Palette {
-    static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
-        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
-    }
-    static let steps = dynamic(0x257de0, 0x338ced)
-    static let heart = dynamic(0xec4647, 0xeb6263)
-    static let awake = dynamic(0xf47230, 0xe76624)
-    static let rem = dynamic(0x6a4ce2, 0x9887ef)
-    static let light = dynamic(0x00b894, 0x00a888)
-    static let deep = dynamic(0x257de0, 0x338ced)
-}
-
-private extension UIColor {
-    convenience init(hex: UInt32) {
-        self.init(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
-                  blue: CGFloat(hex & 0xff) / 255, alpha: 1)
-    }
-}
-
-extension SleepStage.Kind {
-    /// Top to bottom in the stage chart.
-    static let displayOrder: [SleepStage.Kind] = [.awake, .rem, .light, .deep]
-
-    var label: String {
-        switch self {
-        case .awake: return "清醒"
-        case .rem: return "快速動眼"
-        case .light: return "淺眠"
-        case .deep: return "深眠"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .awake: return Palette.awake
-        case .rem: return Palette.rem
-        case .light: return Palette.light
-        case .deep: return Palette.deep
-        }
-    }
-}
-
-extension SleepSummary {
-    func minutes(_ kind: SleepStage.Kind) -> Int {
-        switch kind {
-        case .awake: return awakeMinutes
-        case .rem: return remMinutes
-        case .light: return lightMinutes
-        case .deep: return deepMinutes
-        }
+        .presentationDetents([.medium])
     }
 }

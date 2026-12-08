@@ -16,6 +16,7 @@ struct ContentView: View {
                 statusSection
                 if band.hasSavedBand { actionsSection }
                 healthSection
+                if band.hasSavedBand { watchFaceSection }
                 callSection
                 shortcutsSection
                 maintenanceSection
@@ -81,7 +82,7 @@ struct ContentView: View {
                             Label("\(hr.value) bpm", systemImage: "heart.fill")
                         }
                         if today.totalSleepMinutes > 0 {
-                            Label(HealthView.duration(today.totalSleepMinutes), systemImage: "bed.double.fill")
+                            Label(Fmt.duration(today.totalSleepMinutes), systemImage: "bed.double.fill")
                         }
                     }
                     .font(.footnote)
@@ -97,7 +98,17 @@ struct ContentView: View {
         } header: {
             Text("健康資料")
         } footer: {
-            Text("點進去可以看每天的步數、距離、熱量、心率、血氧、壓力和睡眠階段。資料只存在這支 iPhone 的 App 裡。")
+            Text("點進去可以看每天的步數圓環、時間軸、心率區間、睡眠階段，以及每週／每月趨勢。資料只存在這支 iPhone 的 App 裡。")
+        }
+    }
+
+    private var watchFaceSection: some View {
+        Section {
+            NavigationLink("切換錶面") { WatchFaceView() }
+        } header: {
+            Text("錶面")
+        } footer: {
+            Text("可以切換手環上已經安裝的錶面。iPhone 無法安裝新錶面。")
         }
     }
 
