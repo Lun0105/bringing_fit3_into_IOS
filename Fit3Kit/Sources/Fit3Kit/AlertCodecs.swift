@@ -1,0 +1,128 @@
+// Fit3 Link – Galaxy Fit3 companion for iPhone.
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Notification agent (service 7) and call agent (service 3).
+// Notification packets: ported from Fit3NotificationCodec.kt in yuriyurin/Fit3-App (GPL-3.0-only).
+// Call packets: as documented and verified on a real band by GokulArumugam/Fit3Bridge
+// (GPL-3.0), recovered from Samsung's SACallHandlerService.
+import Foundation
+
+// MARK: - Notifications (service 7)
+
+public enum NotificationCodec {
+    /// Capability request; the band answers with message id 13 (icon format / sizes).
+    public static let iconCapabilityRequest: [UInt8] = [0x0d]
+
+    /// New notification. Message 0 shows a pop-up, message 5 is silent.
+    /// Title/app name are cut to 60 UTF-8 bytes and the body to 100 bytes, as the official plugin does.
+    public static func newNotification(sequence: Int32, title: String, text: String, appName: String,
+                                       packageName: String, when date: Date, appId: Int,
+                                       popup: Bool = true, category: String? = nil) -> [UInt8] {
+        precondition(sequence > 0)
+        func shortText(_ id: UInt8, _ value: String) -> [UInt8] {
+            let bytes = utf8Prefix(value, maxBytes: 60)
+            return [id, UInt8(bytes.count)] + bytes
+        }
+        let body = utf8Prefix(text, maxBytes: 100)
+        let hasCategory = !(category ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+        let millis = Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
+
+        var out: [UInt8] = [0x80 | (popup ? 0 : 5), UInt8(10 + (hasCategory ? 1 : 0))]
+        out += [0, 1]                               // normal notification
+        out += [1] + LE.i32(sequence)
+        out += shortText(6, String(appId))
+        out += [2] + LE.i64(millis)
+        out += shortText(3, title)
+        out += [4] + LE.u16(body.count) + body      // body uses a 2-byte length
+        out += shortText(14, appName)
+        out += [15, 1]
+        out += [16, 0]
+        if hasCategory, let category { out += shortText(12, category) }
+        out += shortText(18, packageName)
+        return out
+    }
+
+    /// Removes a notification the phone sent earlier: fixed message 1, parameter 1 = sequence.
+    public static func deleteFromMobile(sequence: Int32) -> [UInt8] {
+        [0x01] + SAParam.int(1, sequence)
+    }
+
+    public static let clearAllFromMobile: [UInt8] = [0x08]
+
+    public static func isIconCapability(_ message: [UInt8]) -> Bool {
+        guard let h = SAHeader(message) else { return false }
+        return h.id == 13 && message.count >= 2
+    }
+
+    /// Band acknowledgement: `40 01 <sequence LE32> 0b <1 = accepted>`.
+    public static func parseAck(_ message: [UInt8]) -> (sequence: Int32, accepted: Bool)? {
+        guard message.count == 8, message[0] == 0x40, message[1] == 1, message[6] == 11,
+              let sequence = LE.readI32(message, 2) else { return nil }
+        return (sequence, message[7] == 1)
+    }
+}
+
+// MARK: - Calls (service 3)
+
+public enum CallCodec {
+    public enum State: UInt8 { case idle = 0, ringing = 1, offhook = 2 }
+
+    /// Requests the band sends to the phone on service 3.
+    public enum BandAction: Equatable {
+        case silence, showOnPhone, reject, missedSync, callBack, rejectWithMessage, clearMissed, unknown(Int)
+    }
+
+    static let agentName = "com.samsung.android.providers.sacall.SACallHandlerService"
+
+    static func text(_ id: UInt8, _ value: String) -> [UInt8] {
+        let bytes = utf8Prefix(value, maxBytes: 127)
+        return [id, UInt8(bytes.count)] + bytes
+    }
+
+    /// Sent on connect and again before each ringing call.
+    public static func enableNotification(_ on: Bool = true) -> [UInt8] { [0x08, on ? 1 : 0] }
+
+    public static func state(_ s: State) -> [UInt8] { [0x03, s.rawValue] }
+
+    public static let missedCallDeleteFromMobile: [UInt8] = [0x07]
+
+    /// Contact info for an incoming call (message 2, variable, 7 parameters).
+    public static func contactPacket(name: String, number: String, when date: Date = Date(),
+                                     video: Bool = false, dndException: Bool = false) -> [UInt8] {
+        let shownName = name == number ? "" : name
+        var out: [UInt8] = [0x82, 7]
+        out += [0, video ? 0 : 1]                    // call type: 1 = voice
+        out += [7] + LE.u32(1)                       // sequence id
+        out += text(5, agentName)
+        out += [6] + LE.i64(Int64((date.timeIntervalSince1970 * 1000).rounded()))
+        out += text(4, shownName)
+        out += text(3, number)
+        out += [9, dndException ? 1 : 0]
+        return out
+    }
+
+    /// Missed call (message 6 with alert, 10 = silent update).
+    public static func missedCallPacket(name: String, number: String, when date: Date = Date(),
+                                        alert: Bool = true) -> [UInt8] {
+        let shownName = name == number ? "" : name
+        var out: [UInt8] = [0x80 | (alert ? 6 : 10), 3]
+        out += text(4, shownName)
+        out += text(3, number)
+        out += [6] + LE.i64(Int64((date.timeIntervalSince1970 * 1000).rounded()))
+        return out
+    }
+
+    public static func parseBandAction(_ m: [UInt8]) -> BandAction? {
+        guard let first = m.first, first & 0x40 == 0 else { return nil }
+        switch Int(first & 0x3f) {
+        case 1: return .silence
+        case 4: return .showOnPhone
+        case 5: return .reject
+        case 9: return .missedSync
+        case 13: return .callBack
+        case 14: return .rejectWithMessage
+        case 15: return .clearMissed
+        case let id: return .unknown(id)
+        }
+    }
+}

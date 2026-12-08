@@ -1,0 +1,241 @@
+// Fit3 Link – Galaxy Fit3 companion for iPhone.
+// SPDX-License-Identifier: GPL-3.0-only
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject var band: BandManager
+    @EnvironmentObject var health: HealthStore
+    @State private var showScanner = false
+    @State private var showLog = false
+    @State private var confirmForget = false
+    @State private var keepAlive = KeepAlive.shared.enabled
+
+    var body: some View {
+        NavigationStack {
+            List {
+                statusSection
+                if band.hasSavedBand { actionsSection }
+                healthSection
+                callSection
+                shortcutsSection
+                maintenanceSection
+            }
+            .navigationTitle("Fit3 Link")
+            .sheet(isPresented: $showScanner) { ScannerView() }
+            .sheet(isPresented: $showLog) { LogView() }
+            .confirmationDialog("要忘記這支手環嗎？", isPresented: $confirmForget, titleVisibility: .visible) {
+                Button("忘記手環", role: .destructive) { band.forgetBand() }
+            } message: {
+                Text("之後要重新搜尋配對。若也要解除 iPhone 的藍牙配對，請到「設定 › 藍牙」把手環「忘記此裝置」。")
+            }
+        }
+    }
+
+    // MARK: Sections
+
+    private var statusSection: some View {
+        Section("手環") {
+            LabeledContent("狀態") {
+                HStack(spacing: 6) {
+                    Circle().fill(band.phase == .ready ? Color.green : Color.orange).frame(width: 8, height: 8)
+                    Text(band.phase.rawValue)
+                }
+            }
+            if let name = band.bandName { LabeledContent("名稱", value: name) }
+            if let battery = band.battery {
+                LabeledContent("電量", value: "\(battery.percent)%\(battery.charging ? "（充電中）" : "")")
+            }
+            if let version = band.softwareVersion { LabeledContent("韌體", value: version) }
+            if !band.lastResult.isEmpty {
+                Text(band.lastResult).font(.footnote).foregroundStyle(.secondary)
+            }
+            Button(band.hasSavedBand ? "更換手環" : "搜尋 Galaxy Fit3") { showScanner = true }
+        }
+    }
+
+    private var actionsSection: some View {
+        Section("測試") {
+            Button("傳送測試通知") { band.sendTestNotification() }
+                .disabled(band.phase != .ready)
+            Button("測試來電（響 10 秒）") { band.sendTestCall() }
+                .disabled(band.phase != .ready)
+            Button("同步時間與電量") {
+                band.syncTime()
+                band.requestBattery()
+            }
+            .disabled(band.phase != .ready)
+        }
+    }
+
+    private var healthSection: some View {
+        let today = health.summary(for: Date())
+        return Section {
+            NavigationLink {
+                HealthView()
+            } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("今天").font(.subheadline.weight(.semibold))
+                    HStack(spacing: 14) {
+                        Label("\(today.steps) 步", systemImage: "figure.walk")
+                        if let hr = today.heartRates.last {
+                            Label("\(hr.value) bpm", systemImage: "heart.fill")
+                        }
+                        if today.totalSleepMinutes > 0 {
+                            Label(HealthView.duration(today.totalSleepMinutes), systemImage: "bed.double.fill")
+                        }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .labelStyle(.titleAndIcon)
+                }
+            }
+            if !band.healthStatus.isEmpty {
+                Text(band.healthStatus).font(.footnote).foregroundStyle(.secondary)
+            }
+            Button("立即同步健康資料") { band.requestHealthSync() }
+                .disabled(band.phase != .ready)
+        } header: {
+            Text("健康資料")
+        } footer: {
+            Text("點進去可以看每天的步數、距離、熱量、心率、血氧、壓力和睡眠階段。資料只存在這支 iPhone 的 App 裡。")
+        }
+    }
+
+    private var callSection: some View {
+        Section {
+            Toggle("在背景保持執行（來電提醒需要）", isOn: $keepAlive)
+                .onChange(of: keepAlive) { _, newValue in KeepAlive.shared.enabled = newValue }
+        } header: {
+            Text("來電提醒")
+        } footer: {
+            Text("iOS 只在 App 執行中才通知來電，所以要開啟這個開關，手環才會在來電時響鈴。代價是比較耗電。iOS 不提供來電者姓名與號碼，手環只會顯示「\(CallMonitor.callerLabel)」，也無法從手環拒接。從多工畫面把 App 滑掉會停止所有功能。")
+        }
+    }
+
+    private var shortcutsSection: some View {
+        Section {
+            NavigationLink("設定簡訊／郵件通知") { ShortcutsHelpView() }
+        } header: {
+            Text("通知轉送")
+        } footer: {
+            Text("iOS 不允許 App 讀取其他 App 的通知，所以 LINE、WhatsApp 等通知無法轉送。簡訊和郵件可以透過「捷徑」自動化轉送。")
+        }
+    }
+
+    private var maintenanceSection: some View {
+        Section("維護") {
+            Button("重新連線") { band.reconnect() }.disabled(!band.hasSavedBand)
+            Button("查看紀錄") { showLog = true }
+            if band.hasSavedBand {
+                Button("忘記手環", role: .destructive) { confirmForget = true }
+            }
+        }
+    }
+
+    static func short(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_Hant_TW")
+        f.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "M/d HH:mm"
+        return f.string(from: date)
+    }
+}
+
+// MARK: - Scanner
+
+struct ScannerView: View {
+    @EnvironmentObject var band: BandManager
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if band.discovered.isEmpty {
+                        HStack {
+                            ProgressView()
+                            Text("搜尋中…請讓手環停在配對畫面並靠近手機").foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(band.discovered) { item in
+                        Button {
+                            band.choose(item)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Text(item.name)
+                                Spacer()
+                                if item.rssi != 0 { Text("\(item.rssi) dBm").foregroundStyle(.secondary) }
+                            }
+                        }
+                    }
+                } footer: {
+                    Text("第一次使用：先到「設定 › 藍牙」忘記舊的手環配對，再把手環重置（手環上：設定 › 一般 › 重置），讓它顯示配對畫面。點選手環後若跳出藍牙配對要求，請按「配對」。")
+                }
+            }
+            .navigationTitle("選擇手環")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .onAppear { band.startScan() }
+            .onDisappear { band.stopScan() }
+        }
+    }
+}
+
+// MARK: - Shortcuts help
+
+struct ShortcutsHelpView: View {
+    var body: some View {
+        List {
+            Section("簡訊／iMessage") {
+                Text("1. 打開「捷徑」App › 下方「自動化」› 新增自動化（右上角「＋」）。")
+                Text("2. 選擇觸發條件「訊息」。寄件人可以指定聯絡人；若畫面有「任何人」之類的選項也可以選。選「立即執行」，按「下一步」。")
+                Text("3. 新增動作，搜尋並選擇「傳送到 Galaxy Fit3」。")
+                Text("4. 點「標題」，從「捷徑輸入」選取寄件人；點「內容」，從「捷徑輸入」選取訊息內容；「來源 App」選「訊息」。")
+                Text("5. 完成。之後收到符合條件的訊息時，手環會跳出通知。")
+            }
+            Section("郵件") {
+                Text("同樣步驟，但觸發條件選「郵件」，「標題」用「寄件人」或「主旨」，「來源 App」選「郵件」。郵件必須是 iPhone 內建「郵件」App 收得到的帳號。")
+            }
+            Section("注意") {
+                Text("手環需要在連線狀態。若暫時斷線，App 會排隊並在 2 分鐘內持續重試。")
+                Text("iOS 各版本的「捷徑」選項名稱可能略有不同，以畫面為準。")
+            }
+        }
+        .navigationTitle("通知轉送設定")
+    }
+}
+
+// MARK: - Log
+
+struct LogView: View {
+    @EnvironmentObject var log: Logbook
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(log.lines.enumerated()), id: \.offset) { index, line in
+                            Text(line).font(.system(.caption2, design: .monospaced)).id(index)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+                .onAppear { proxy.scrollTo(log.lines.count - 1, anchor: .bottom) }
+            }
+            .navigationTitle("紀錄")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("關閉") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: log.text) { Image(systemName: "square.and.arrow.up") }
+                }
+                ToolbarItem(placement: .destructiveAction) { Button("清除") { log.clear() } }
+            }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+*.xcodeproj/
+App/Info.plist
+App/Fit3Link.entitlements
+.build/
+DerivedData/
+.DS_Store
+xcuserdata/

@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import XCTest
+@testable import Fit3Kit
+
+private func h(_ s: String) -> [UInt8] { [UInt8](hex: s)! }
+
+private func healthTime(_ d: Date) -> [UInt8] { LE.u32(UInt32(Int64(d.timeIntervalSince1970) - 631_152_000)) }
+
+final class HealthHandshakeTests: XCTestCase {
+    func testRepliesToCapturedGmCapabilityRequest() {
+        let r = HealthCodec.handle([0xA2, 0x02, 0xE0, 0x17, 0x27, 0xE1, 0x2D, 0x01])
+        XCTAssertEqual(r.event, .gmCapabilityRequest)
+        XCTAssertEqual(r.reply?.hex, "e206" + "d002" + "d100" + "d23be76a00" + "d3c0295c00" + "e01727" + "e12d01")
+    }
+
+    func testRepliesToCapturedWearableCapabilityRequest() throws {
+        let r = HealthCodec.handle([0xA0, 0x17, 0xE0, 0x3A, 0x27, 0xA0, 0x01, 0xA1, 0x04, 0x33, 0xA3, 0x11])
+        XCTAssertEqual(r.event, .wearableCapabilityRequest)
+        let reply = try XCTUnwrap(r.reply)
+        XCTAssertEqual(Array(reply.prefix(5)), [0xE0, 13, 0xE0, 0x3A, 0x27])
+        XCTAssertEqual(Array(reply[5..<8]), [0xA1, 4, 0x51])
+        XCTAssertGreaterThan(reply.count, 500)   // needs SAP fragmentation
+        XCTAssertLessThanOrEqual(try SapCodec.encodeMessage(service: 10, message: reply, transportMtu: 500, maxFrame: 182).count, 16)
+        // Every JSON parameter must be valid JSON.
+        var i = 2, params = 0
+        while i < reply.count {
+            let id = reply[i]; i += 1; params += 1
+            switch id {
+            case 0xE0: i += 2
+            case 0xA1: i += 2
+            case 0xA2: i += 4
+            default:
+                let len = Int(reply[i]); i += 1
+                let bytes = Data(reply[i..<(i + len)]); i += len
+                if [0xAE, 0xAF, 0xB1, 0xB3, 0xAC, 0xC3, 0xAD].contains(id) {
+                    XCTAssertNoThrow(try JSONSerialization.jsonObject(with: bytes), "param \(id)")
+                }
+            }
+        }
+        XCTAssertEqual(i, reply.count)
+        XCTAssertEqual(params, 13)
+    }
+
+    func testSyncDataAndRequestDataAcks() {
+        XCTAssertEqual(HealthCodec.handle([0x82, 0x03, 0xE0, 0x6D, 0x28, 0x07]).reply,
+                       [0x42, 0x02, 0xE0, 0x6D, 0x28, 0x04, 0x02, 0x01, 0x01])
+        XCTAssertNil(HealthCodec.handle([0x82]).reply)
+        let captured: [UInt8] = [0x03, 0xE0, 0x4C, 0x27, 0x04, 0x02, 0x01, 0x01, 0x05, 0x19, 0x01, 0x19, 0x02, 0x4C, 0x27]
+        let r = HealthCodec.handle(captured)
+        XCTAssertEqual(r.event, .requestData)
+        XCTAssertEqual(r.reply, [0x43, 0xE0, 0x4C, 0x27, 0x04, 0x02, 0x01, 0x01])
+        XCTAssertNil(HealthCodec.handle([0x03]).reply)
+        for seq in [0, 255, 256, 65535] {
+            let lo = UInt8(seq & 0xff), hi = UInt8(seq >> 8)
+            XCTAssertEqual(HealthCodec.handle([0x82, 1, 0xE0, lo, hi]).reply, [0x42, 2, 0xE0, lo, hi, 4, 2, 1, 1])
+            XCTAssertEqual(HealthCodec.handle([3, 0xE0, lo, hi]).reply, [0x43, 0xE0, lo, hi, 4, 2, 1, 1])
+        }
+        XCTAssertEqual(HealthCodec.handle([0x01, 0x01, 0xE0, 0x11, 0x27]).reply, [0x41])
+        XCTAssertEqual(HealthCodec.handle([0x04]).reply, [0x44])
+    }
+
+    func testRequestDataMatchesStock31ByteRequest() {
+        let now = Date(timeIntervalSince1970: TimeInterval(631_152_000 + 1_234_567))
+        let r = HealthCodec.requestData(sequence: 10001, now: now)
+        XCTAssertEqual(r.count, 31)
+        XCTAssertEqual(Array(r.prefix(14)), [3, 0xE0, 0x11, 0x27, 5, 25, 1, 0, 2, 0, 0, 3, 4, 51])
+        XCTAssertEqual(LE.readI32(r, 25), 1_234_567)
+        XCTAssertEqual(HealthCodec.sequence(r), 10001)
+        XCTAssertEqual(HealthCodec.hostCapabilityProbe, [0x34])
+    }
+}
+
+final class HealthRecordTests: XCTestCase {
+    func testCapturedStepIntervals() throws {
+        // Two type-7 records from a real AZA3 trace: 8 + 21 steps.
+        let packet = h("""
+            82 03 E0 19 27 07 01
+            05 30 8F 19 45 01 F4 8E 19 45 02 30 8F 19 45 03 80 C8 A4 00
+            10 08 00 00 00 11 E0 16 F2 40 12 67 67 EB 3E 13 F2 19 E0 3E
+            14 00 00 00 00 15 08 00 00 00 16 C8 1B 00 00 17 03 00
+            05 E4 8F 19 45 01 A8 8F 19 45 02 E4 8F 19 45 03 80 C8 A4 00
+            10 15 00 00 00 11 E0 A6 67 41 12 C3 02 EE 3F 13 13 50 A4 3F
+            14 00 00 00 00 15 15 00 00 00 16 E0 38 00 00 17 03 00
+            """)
+        let records = HealthCodec.parseRecords(packet)
+        XCTAssertEqual(records.count, 2)
+        guard case .steps(let a) = records[0], case .steps(let b) = records[1] else { return XCTFail() }
+        XCTAssertEqual(a.steps, 8)
+        XCTAssertEqual(b.steps, 21)
+        XCTAssertEqual(a.walkSteps, 8)
+        XCTAssertEqual(a.start.timeIntervalSince1970, TimeInterval(0x45198EF4) + 631_152_000)
+        XCTAssertEqual(a.end.timeIntervalSince(a.start), 60)
+        XCTAssertEqual(a.distanceMeters, Double(Float(bitPattern: 0x40F216E0)), accuracy: 1e-9)
+        XCTAssertEqual(a.kilocalories, Double(Float(bitPattern: 0x3EE019F2)), accuracy: 1e-9)
+        XCTAssertEqual(a.durationMillis, 0x1BC8)
+        XCTAssertNotEqual(records[0].syncIdentifier, records[1].syncIdentifier)
+        XCTAssertEqual(HealthCodec.parseRecords(packet), records)  // deterministic re-parse
+    }
+
+    func testCapturedFourIntervalsWithTrailingDeviceInfo() {
+        let packet = h("""
+            82 03 E0 33 27 07 01 05 30 8F 19 45 01 F4 8E 19 45 02 30 8F 19 45 03 80
+            CB A4 00 10 0B 00 00 00 11 50 16 F2 40 12 57 67 E8 3E 13 F2 19 E0 3E 14
+            00 00 00 00 15 0B 00 00 00 16 58 1B 00 00 17 03 01 05 E4 8F 19 45 01 A8
+            8F 19 45 02 E4 8F 19 45 03 80 CB A4 00 10 15 00 00 00 11 E0 A6 67 41 12
+            C3 62 5E 3F 13 13 50 44 3F 14 00 00 00 00 15 15 00 00 00 16 B0 36 00 00
+            17 03 01 05 24 9B 19 45 01 E8 9A 19 45 02 24 9B 19 45 03 80 CB A4 00 10
+            0B 00 00 00 11 0F 0D 07 41 12 23 A6 01 3F 13 CA 60 C7 3E 14 00 00 00 00
+            15 0B 00 00 00 16 58 1B 00 00 17 03 00 05 D4 9F 19 45 01 98 9F 19 45 02
+            D4 9F 19 45 03 80 CB A4 00 10 18 00 00 00 11 45 9A 88 41 12 76 23 83 3F
+            13 6B 4E 64 3F 14 00 00 00 00 15 18 00 00 00 16 80 3E 00 00 17 03 05 19
+            01 19 02 4C 27 03 05 03 04 66 A8 19 45 05 DB A8 19 45 06 DB A8 19 45 07
+            00
+            """)
+        let steps = HealthCodec.parseRecords(packet).compactMap { r -> Int? in
+            if case .steps(let s) = r { return s.steps } else { return nil }
+        }
+        XCTAssertEqual(steps, [11, 21, 11, 24])
+    }
+
+    func testMalformedStepRecordIsRejected() {
+        var packet = h("82 03 E0 19 27 07 00 05 30 8F 19 45 01 F4 8E 19 45 02 30 8F 19 45 03 80 C8 A4 00 10 08 00 00 00 11 E0 16 F2 40 12 67 67 EB 3E 13 F2 19 E0 3E 14 00 00 00 00 15 08 00 00 00 16 C8 1B 00 00 17 03")
+        XCTAssertEqual(HealthCodec.parseRecords(packet).count, 1)
+        packet[packet.count - 2] = 0x18      // wrong field id
+        XCTAssertTrue(HealthCodec.parseRecords(packet).isEmpty)
+        XCTAssertTrue(HealthCodec.parseRecords(Array(packet.dropLast())).isEmpty)
+    }
+
+    private func vitalPacket(_ type: UInt8, _ fields: [[UInt8]]) -> [UInt8] {
+        let record = fields.flatMap { $0 }
+        return [0x82, 3, 0xE0, 1, 0, type, 0] + LE.u32(UInt32(record.count)) + record + [5, 0]
+    }
+
+    func testHeartRateSpO2StressSleep() {
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        let hr = vitalPacket(10, [[1] + healthTime(now - 120), [2] + healthTime(now - 60), [32, 75], [33, 60], [34, 90]])
+        XCTAssertEqual(HealthCodec.parseRecords(hr), [.heartRate(VitalSample(date: now - 60, value: 75))])
+        let o2 = vitalPacket(112, [[1] + healthTime(now - 30), [169, 97], [170, 78]])
+        XCTAssertEqual(HealthCodec.parseRecords(o2), [.spo2(VitalSample(date: now - 30, value: 97))])
+        let stress = vitalPacket(19, [[1] + healthTime(now - 60), [96, 42], [102, 20], [103, 70]])
+        XCTAssertEqual(HealthCodec.parseRecords(stress), [.stress(VitalSample(date: now - 60, value: 42))])
+        let sleep = vitalPacket(16, [[1] + healthTime(now - 440 * 60), [2] + healthTime(now), [83, 82]])
+        guard case .sleep(let e)? = HealthCodec.parseRecords(sleep).first else { return XCTFail() }
+        XCTAssertEqual(e.end.timeIntervalSince(e.start), 440 * 60)
+        XCTAssertEqual(e.score, 82)
+    }
+
+    func testHeartRateWithMinuteBinBlobIsSkippedNotMisread() {
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        let blob: [UInt8] = [36] + LE.u32(3) + [32, 200, 32]   // bytes inside the blob must be ignored
+        let hr = vitalPacket(10, [[1] + healthTime(now), blob, [32, 70]])
+        XCTAssertEqual(HealthCodec.parseRecords(hr), [.heartRate(VitalSample(date: now, value: 70))])
+    }
+
+    func testMalformedVitalIsRejected() {
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        var bytes = vitalPacket(112, [[1] + healthTime(now), [169, 98]])
+        bytes[7] = 0x7f
+        XCTAssertTrue(HealthCodec.parseRecords(bytes).isEmpty)
+        let unknown = vitalPacket(10, [[1] + healthTime(now), [99, 1]])
+        XCTAssertTrue(HealthCodec.parseRecords(unknown).isEmpty)
+    }
+
+    func testSleepStages() {
+        let start = Date(timeIntervalSince1970: 1_790_000_000), end = start + 8 * 3600
+        let id = [UInt8](repeating: 1, count: 16)
+        func stage(_ more: UInt8, _ kind: Int32) -> [UInt8] {
+            var out: [UInt8] = [more, 1]
+            out += healthTime(start)
+            out += [2]; out += healthTime(end)
+            out += [3]; out += LE.u32(0)
+            out += [5]; out += healthTime(end)
+            out += [82]; out += LE.i32(kind)
+            out += [85]; out += id
+            out += [151]; out += LE.u32(1)
+            out += [153]; out += LE.u32(1)
+            return out
+        }
+        let packet: [UInt8] = [0x82, 3, 0xE0, 1, 0, 17] + stage(1, 40003) + stage(0, 40001)
+        let records = HealthCodec.parseRecords(packet)
+        XCTAssertEqual(records.count, 2)
+        guard case .sleepStage(let s)? = records.first else { return XCTFail() }
+        XCTAssertEqual(s.kind, .deep)
+        XCTAssertEqual(s.sleepId, String(repeating: "01", count: 16))
+        XCTAssertTrue(HealthCodec.parseRecords(Array(packet.dropLast())).isEmpty)
+    }
+
+    func testLargeDataReassemblyAndAck() {
+        let payload: [UInt8] = [0x82, 3, 0xE0, 0x6D, 0x28, 7] + (0..<200).map { UInt8($0) }
+        let rx = HealthLargeDataReceiver()
+        let first = rx.accept([0x3f, 0x08, 0, 0, 0, 0] + payload[0..<90])!
+        XCTAssertNil(first.payload)
+        XCTAssertNil(first.reply)
+        let last = rx.accept([0x3f, 0x0a, 1, 0, 0, 0] + payload[90...])!
+        XCTAssertEqual(last.payload, payload)
+        XCTAssertEqual(last.reply, [0x3e, 0x09, 2, 0, 0, 0])
+        XCTAssertNil(rx.accept([0x82, 1, 0xE0, 0, 0]))
+
+        let rx2 = HealthLargeDataReceiver()
+        XCTAssertNil(rx2.accept([0x3f, 0x08, 0, 0, 0, 0, 1, 2])!.payload)
+        let rejected = rx2.accept([0x3f, 0x0a, 2, 0, 0, 0, 3])!
+        XCTAssertNil(rejected.payload)
+        XCTAssertEqual(rejected.reply, [0x3e, 0x08, 2, 0, 0, 0])
+    }
+
+    func testRecordsAreCodable() throws {
+        let r: [HealthRecord] = [.heartRate(VitalSample(date: Date(timeIntervalSince1970: 5), value: 60))]
+        let data = try JSONEncoder().encode(r)
+        XCTAssertEqual(try JSONDecoder().decode([HealthRecord].self, from: data), r)
+    }
+}
