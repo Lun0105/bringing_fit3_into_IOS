@@ -18,7 +18,7 @@ Fit3 Link 是一個非官方的 iPhone App，直接用藍牙和三星 Galaxy Fit
 | 健康資料（在 App 內顯示） | 步數圓環、時間軸、心率區間、睡眠階段，以及每週／每月趨勢 | 已在 iPhone 上實測可同步，數字和手環一致 |
 | 切換錶面 | 切換手環上已安裝的錶面 | 協定沿用 Fit3-App 的實作與真實封包，Fit3Bridge 已在 iPhone 上實作 |
 
-本專案的協定核心 `Fit3Kit` 有 54 個單元測試（協定部分大多使用從真實手環擷取的封包），全部通過。
+本專案的協定核心 `Fit3Kit` 有 66 個單元測試（協定部分大多使用從真實手環擷取的封包），全部通過。
 iOS App 的介面部分沒辦法在雲端編譯，第一次在 Xcode 建置時如果出現錯誤，請把錯誤訊息貼給我。
 
 ### iOS 做不到的事（任何第三方 App 都一樣）
@@ -168,7 +168,29 @@ App 自己的估計（手環沒有提供，僅供參考，不是醫療數據）�
 
 - 資料會先存到手機裡，**存好才回覆手環「已收到」**。萬一儲存失敗，手環會保留資料，之後再傳一次。
 - 每筆資料都帶有唯一識別碼，手環重複傳送時不會重複計算。
-- 資料只存在這支 iPhone 的 App 裡，保留 90 天。刪除 App 會一併刪除這些資料。
+- 資料只存在這支 iPhone 的 App 裡，不會自動清除。刪除 App 會一併刪除這些資料。
+
+### 匯入 Samsung Health 的舊資料
+
+以前用 Android 手機時的資料，可以從 Samsung Health 匯出後匯入：
+
+1. 在 Android 手機的 Samsung Health 打開「設定 › 下載個人資料」，得到 `samsunghealth_` 開頭的資料夾，壓縮成 zip。
+2. 把 zip 用 AirDrop 傳到 iPhone，存到「檔案」App 的「我的 iPhone」，點一下 zip 解壓縮。
+3. 在 App 的「健康資料」最下方按 **匯入 Samsung Health 資料…**，選那個資料夾。
+
+會匯入的資料：
+
+| 資料 | 來源檔案 | 說明 |
+|---|---|---|
+| 步數 | `step_daily_trend` | 所有裝置合併後的總數（和 Samsung Health 顯示的一樣），每 10 分鐘一筆 |
+| 心率 | `tracker.heart_rate` | 單次量測，以及每分鐘的連續量測 |
+| 血氧 | `tracker.oxygen_saturation` | 單次量測，以及睡眠時每分鐘的量測 |
+| 睡眠 | `sleep`、`sleep_stage` | 每晚的睡眠時段、睡眠分數和睡眠階段 |
+
+- 同一份可以重複匯入，已經有的資料不會重複。
+- 手環已經傳給 App 的資料不會被蓋掉：同一晚的睡眠保留手環的版本；同一個 10 分鐘裡如果手環有步數，就不採用匯入的步數。
+- 匯入的「活動分鐘」是用每 10 分鐘的距離和速度估計的。
+- 出國期間的資料用當時的時區換算成實際時間，再依 iPhone 目前的時區分天，所以午夜前後的步數可能和 Samsung Health 顯示的差一天，總數不變。
 
 ---
 
@@ -199,6 +221,7 @@ Fit3Link/
 ├── App/                 iOS App（SwiftUI）
 │   ├── BandManager.swift    藍牙連線、SAP 協定、通知、來電、健康資料交換
 │   ├── HealthStore.swift    健康資料本機儲存（存好才回覆手環）
+│   ├── HealthImportView.swift  匯入 Samsung Health 資料
 │   ├── HealthView.swift     健康資料主畫面（日：圓環、摘要、時間軸）
 │   ├── HealthDetailViews.swift  心率、睡眠、血氧、壓力詳細頁
 │   ├── HealthTrendView.swift    週／月趨勢

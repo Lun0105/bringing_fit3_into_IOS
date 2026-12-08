@@ -10,7 +10,9 @@ import Fit3Kit
 /// Records are saved before the band is acknowledged, so nothing is lost if the app is closed.
 /// Every record has a stable identifier, so a record the band sends twice is stored once.
 /// On disk there is one file per UTC day (the day of the record's own start time), so a sync only
-/// rewrites the few days it touched. Used on the main queue only.
+/// rewrites the few days it touched. Records are kept until the app is deleted. The files are read
+/// in the background when the app starts; anything that changes records reads them first if that
+/// has not finished. Used on the main queue only.
 final class HealthStore: ObservableObject {
     static let shared = HealthStore()
 
@@ -19,8 +21,8 @@ final class HealthStore: ObservableObject {
     @Published private(set) var lastRecordsAt: Date?
     @Published private(set) var recordCount = 0
     @Published private(set) var loadError: String?
-
-    static let retentionDays = 90
+    /// The oldest local day that has records, for the day picker.
+    @Published private(set) var earliestDay: Date?
 
     /// Daily step goal for the ring.
     @Published var stepGoal: Int {
@@ -36,9 +38,10 @@ final class HealthStore: ObservableObject {
     private var cache: [Date: DaySummary] = [:]
     private var trendCache: [Date: DayTrend] = [:]
     private var dayIndex: [Int: [HealthRecord]]?
+    private var isLoaded = false
     private let log = Logbook.shared
 
-    private var directory: URL {
+    private static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("health", isDirectory: true)
     }
@@ -49,7 +52,14 @@ final class HealthStore: ObservableObject {
         stepGoal = goal > 0 ? goal : 6000
         let savedAge = UserDefaults.standard.integer(forKey: "health.age")
         age = savedAge > 0 ? savedAge : nil
-        load()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let contents = Self.readFiles()
+            DispatchQueue.main.async { [weak self] in
+                // A change made meanwhile already read the files itself, and its result is newer.
+                guard let self, !self.isLoaded else { return }
+                self.apply(contents)
+            }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             guard let self, !self.unreadableDays.isEmpty else { return }
@@ -63,12 +73,11 @@ final class HealthStore: ObservableObject {
     /// acknowledge the batch, so the band sends it again later.
     func persist(_ incoming: [HealthRecord]) throws {
         let now = Date()
-        let cutoff = now.addingTimeInterval(-Double(Self.retentionDays) * 86_400)
-        // A band with a wrong clock must not create future data; very old data is not kept.
-        let accepted = incoming.filter { $0.latestDate <= now.addingTimeInterval(5 * 60) && $0.latestDate >= cutoff }
+        // A band with a wrong clock must not create future data.
+        let accepted = incoming.filter { $0.latestDate <= now.addingTimeInterval(5 * 60) }
 
         // A day file that could not be read must not be overwritten with only the new records.
-        if !unreadableDays.isEmpty { load() }
+        if !isLoaded || !unreadableDays.isEmpty { load() }
 
         var next = records
         var dirty = Set<Int>()
@@ -89,17 +98,58 @@ final class HealthStore: ObservableObject {
             guard blocked.isEmpty else { throw HealthStoreError.storeLocked }
             try write(days: dirty, from: next)
             records = next
-            cache = [:]
-            trendCache = [:]
-            dayIndex = nil
-            revision += 1
-            recordCount = records.count
+            recordsChanged()
             log.add("健康資料：收到 \(incoming.count) 筆，新增或更新 \(changed) 筆")
         }
         if !incoming.isEmpty {
             lastRecordsAt = now
             UserDefaults.standard.set(now, forKey: "health.lastRecordsAt")
         }
+    }
+
+    // MARK: Imported records
+
+    /// Adds records imported from another app (e.g. a Samsung Health export). A record that is
+    /// already stored stays as it is, and a night of sleep the band already sent keeps the band's
+    /// stages. Returns how many records were added.
+    func importRecords(_ incoming: [HealthRecord]) throws -> Int {
+        if !isLoaded || !unreadableDays.isEmpty { load() }
+        guard unreadableDays.isEmpty else { throw HealthStoreError.storeLocked }
+
+        var bandNights = Set<String>()
+        for case .sleep(let e) in records.values { bandNights.insert(e.id) }
+        let limit = Date().addingTimeInterval(5 * 60)
+
+        var next = records
+        var dirty = Set<Int>()
+        for record in incoming where record.latestDate <= limit {
+            switch record {
+            case .sleep(let e) where bandNights.contains(e.id): continue
+            case .sleepStage(let s) where bandNights.contains(s.sleepId): continue
+            default: break
+            }
+            let id = record.syncIdentifier
+            guard next[id] == nil else { continue }
+            next[id] = record
+            dirty.insert(Self.fileDay(record))
+        }
+        let added = next.count - records.count
+        if !dirty.isEmpty {
+            try write(days: dirty, from: next)
+            records = next
+            recordsChanged()
+        }
+        log.add("健康資料匯入：\(incoming.count) 筆，新增 \(added) 筆")
+        return added
+    }
+
+    private func recordsChanged() {
+        cache = [:]
+        trendCache = [:]
+        dayIndex = nil
+        recordCount = records.count
+        earliestDay = records.values.map(\.latestDate).min().map { Calendar.current.startOfDay(for: $0) }
+        revision += 1
     }
 
     // MARK: Reading
@@ -149,11 +199,6 @@ final class HealthStore: ObservableObject {
 
     private static func utcDay(_ date: Date) -> Int { Int(floor(date.timeIntervalSince1970 / 86_400)) }
 
-    /// The oldest local day that still has records, for the day picker.
-    var earliestDay: Date? {
-        records.values.map(\.latestDate).min().map { Calendar.current.startOfDay(for: $0) }
-    }
-
     // MARK: Disk
 
     private static func fileDay(_ record: HealthRecord) -> Int {
@@ -167,10 +212,10 @@ final class HealthStore: ObservableObject {
         return utcDay(anchor)
     }
 
-    private func fileURL(day: Int) -> URL { directory.appendingPathComponent("day-\(day).json") }
+    private func fileURL(day: Int) -> URL { Self.directory.appendingPathComponent("day-\(day).json") }
 
     private func write(days: Set<Int>, from store: [String: HealthRecord]) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
         var byDay: [Int: [HealthRecord]] = [:]
         for record in store.values {
             let day = Self.fileDay(record)
@@ -188,41 +233,45 @@ final class HealthStore: ObservableObject {
         }
     }
 
-    private func load() {
-        let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
-        let oldest = Int(floor(Date().timeIntervalSince1970 / 86_400)) - Self.retentionDays - 2
-        let decoder = JSONDecoder()
-        var loaded: [String: HealthRecord] = [:]
+    private struct FileContents {
+        var records: [String: HealthRecord] = [:]
         var unreadable = Set<Int>()
+    }
+
+    /// Reads every day file. Touches no state, so it can run on any queue.
+    private static func readFiles() -> FileContents {
+        var out = FileContents()
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return out }
+        let decoder = JSONDecoder()
         for name in names where name.hasPrefix("day-") && name.hasSuffix(".json") {
-            let url = directory.appendingPathComponent(name)
             guard let day = Int(name.dropFirst(4).dropLast(5)) else { continue }
-            if day < oldest {
-                try? fm.removeItem(at: url)
-                continue
-            }
             do {
-                let list = try decoder.decode([HealthRecord].self, from: Data(contentsOf: url))
-                HealthRecordMerge.merge(list, into: &loaded)
+                let list = try decoder.decode([HealthRecord].self,
+                                              from: Data(contentsOf: directory.appendingPathComponent(name)))
+                HealthRecordMerge.merge(list, into: &out.records)
             } catch {
-                unreadable.insert(day)
+                out.unreadable.insert(day)
             }
         }
-        records = loaded
-        unreadableDays = unreadable
-        recordCount = loaded.count
-        cache = [:]
-        trendCache = [:]
-        dayIndex = nil
-        if unreadable.isEmpty {
+        return out
+    }
+
+    private func load() {
+        apply(Self.readFiles())
+    }
+
+    private func apply(_ contents: FileContents) {
+        isLoaded = true
+        records = contents.records
+        unreadableDays = contents.unreadable
+        recordsChanged()
+        if contents.unreadable.isEmpty {
             loadError = nil
         } else {
             // Most likely the phone has not been unlocked since it restarted; tried again on unlock.
-            loadError = "有 \(unreadable.count) 天的健康資料暫時讀不到"
-            log.add("⚠️ 健康資料：\(unreadable.count) 個檔案讀取失敗")
+            loadError = "有 \(contents.unreadable.count) 天的健康資料暫時讀不到"
+            log.add("⚠️ 健康資料：\(contents.unreadable.count) 個檔案讀取失敗")
         }
-        revision += 1
     }
 }
 

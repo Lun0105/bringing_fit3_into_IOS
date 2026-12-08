@@ -112,15 +112,11 @@ public enum HealthDaySummarizer {
         var intervals: [StepInterval] = []
         var stages: [SleepStage] = []
 
+        var bandSteps: [StepInterval] = [], importedSteps: [StepInterval] = []
         for record in records {
             switch record {
             case .steps(let s) where inDay(s.start):
-                steps += s.steps
-                distance += s.distanceMeters
-                kcal += s.kilocalories
-                activeMillis += s.durationMillis
-                hourly[calendar.component(.hour, from: s.start)] += s.steps
-                intervals.append(s)
+                if s.importedFrom == nil { bandSteps.append(s) } else { importedSteps.append(s) }
             case .heartRate(let v) where inDay(v.date): hr.append(v)
             case .spo2(let v) where inDay(v.date): o2.append(v)
             case .stress(let v) where inDay(v.date): stress.append(v)
@@ -128,6 +124,28 @@ public enum HealthDaySummarizer {
             case .sleepStage(let s): stages.append(s)
             default: break
             }
+        }
+
+        // Imported steps (e.g. Samsung Health 10-minute bins) may cover the same walking as the
+        // band's own records: an imported bin is left out when any band record overlaps it.
+        var bandMinutes = Set<Int64>()
+        for s in bandSteps {
+            let first = Int64(floor(s.start.timeIntervalSince1970 / 60))
+            let last = max(first, Int64(ceil(s.end.timeIntervalSince1970 / 60)) - 1)
+            for m in first...min(last, first + 1440) { bandMinutes.insert(m) }
+        }
+        let keptImports = importedSteps.filter { s in
+            let first = Int64(floor(s.start.timeIntervalSince1970 / 60))
+            let last = max(first, Int64(ceil(s.end.timeIntervalSince1970 / 60)) - 1)
+            return !(first...min(last, first + 1440)).contains { bandMinutes.contains($0) }
+        }
+        for s in bandSteps + keptImports {
+            steps += s.steps
+            distance += s.distanceMeters
+            kcal += s.kilocalories
+            activeMillis += s.durationMillis
+            hourly[calendar.component(.hour, from: s.start)] += s.steps
+            intervals.append(s)
         }
 
         let sleeps = episodes

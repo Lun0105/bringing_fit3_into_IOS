@@ -429,7 +429,7 @@ public enum HealthCodec {
 
 // MARK: - Record types
 
-public struct StepInterval: Equatable, Codable {
+public struct StepInterval: Equatable, Codable, Sendable {
     public let start: Date
     public let end: Date
     public let steps: Int
@@ -438,30 +438,32 @@ public struct StepInterval: Equatable, Codable {
     public let distanceMeters: Double
     public let kilocalories: Double
     public let durationMillis: Int
+    /// nil for data from the band; otherwise where it was imported from (e.g. "shealth").
+    public var importedFrom: String? = nil
 }
 
-public struct VitalSample: Equatable, Codable {
+public struct VitalSample: Equatable, Codable, Sendable {
     public let date: Date
     public let value: Int
 }
 
-public struct SleepEpisode: Equatable, Codable {
+public struct SleepEpisode: Equatable, Codable, Sendable {
     public let id: String
     public let start: Date
     public let end: Date
     public let score: Int?
 }
 
-public struct SleepStage: Equatable, Codable {
+public struct SleepStage: Equatable, Codable, Sendable {
     /// Samsung HealthConstants.SleepStage values.
-    public enum Kind: Int, Codable { case awake = 40001, light = 40002, deep = 40003, rem = 40004 }
+    public enum Kind: Int, Codable, Sendable { case awake = 40001, light = 40002, deep = 40003, rem = 40004 }
     public let sleepId: String
     public let start: Date
     public let end: Date
     public let kind: Kind
 }
 
-public enum HealthRecord: Equatable, Codable {
+public enum HealthRecord: Equatable, Codable, Sendable {
     case steps(StepInterval)
     case heartRate(VitalSample)
     case spo2(VitalSample)
@@ -473,7 +475,9 @@ public enum HealthRecord: Equatable, Codable {
     public var syncIdentifier: String {
         func t(_ d: Date) -> Int64 { Int64(d.timeIntervalSince1970) }
         switch self {
-        case .steps(let s): return "fit3.steps.\(t(s.start) / 60)"
+        case .steps(let s):
+            if let source = s.importedFrom { return "\(source).steps.\(t(s.start) / 60)" }
+            return "fit3.steps.\(t(s.start) / 60)"
         case .heartRate(let v): return "fit3.hr.\(t(v.date))"
         case .spo2(let v): return "fit3.spo2.\(t(v.date))"
         case .stress(let v): return "fit3.stress.\(t(v.date))"

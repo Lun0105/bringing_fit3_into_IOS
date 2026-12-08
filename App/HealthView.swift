@@ -384,6 +384,7 @@ struct TimelineRow: View {
 struct SyncCard: View {
     @EnvironmentObject var health: HealthStore
     @EnvironmentObject var band: BandManager
+    @State private var importing = false
 
     var body: some View {
         Card(title: "同步") {
@@ -399,9 +400,14 @@ struct SyncCard: View {
             Button("立即同步健康資料") { band.requestHealthSync() }
                 .buttonStyle(.bordered)
                 .disabled(band.phase != .ready)
-            Text("資料只存在這支 iPhone 的 App 裡，保留 \(HealthStore.retentionDays) 天。")
+            Button("匯入 Samsung Health 資料…") { importing = true }
+                .buttonStyle(.bordered)
+            Text("資料只存在這支 iPhone 的 App 裡，刪除 App 才會清除。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+        .sheet(isPresented: $importing) {
+            SamsungImportView().environmentObject(health)
         }
     }
 }

@@ -215,7 +215,6 @@ extension HealthStore {
     var earliestAllowedDay: Date {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
-        let limit = calendar.date(byAdding: .day, value: -HealthStore.retentionDays, to: today) ?? today
-        return max(limit, min(earliestDay ?? today, today))
+        return min(earliestDay ?? today, today)
     }
 }
