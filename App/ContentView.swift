@@ -96,6 +96,7 @@ struct SettingsView: View {
     @State private var showLog = false
     @State private var confirmForget = false
     @State private var keepAlive = KeepAlive.shared.enabled
+    @State private var ringDuringDND = BandManager.shared.ringDuringDoNotDisturb
     @ObservedObject private var healthKit = HealthKitExport.shared
 
     var body: some View {
@@ -125,10 +126,12 @@ struct SettingsView: View {
             Section {
                 Toggle("在背景保持執行（來電提醒需要）", isOn: $keepAlive)
                     .onChange(of: keepAlive) { _, newValue in KeepAlive.shared.enabled = newValue }
+                Toggle("手環勿擾時也響鈴（測試中）", isOn: $ringDuringDND)
+                    .onChange(of: ringDuringDND) { _, newValue in BandManager.shared.ringDuringDoNotDisturb = newValue }
             } header: {
                 Text("來電提醒")
             } footer: {
-                Text("iOS 只在 App 執行中才通知來電，所以要開啟這個開關，手環才會在來電時響鈴。代價是比較耗電。iOS 不提供來電者姓名與號碼，手環只會顯示「\(CallMonitor.callerLabel)」，也無法從手環拒接。從多工畫面把 App 滑掉會停止所有功能。")
+                Text("iOS 只在 App 執行中才通知來電，所以要開啟這個開關，手環才會在來電時響鈴。代價是比較耗電。iOS 不提供來電者姓名與號碼，手環只會顯示「\(CallMonitor.callerLabel)」，也無法從手環拒接。從多工畫面把 App 滑掉會停止所有功能。「勿擾時也響鈴」會要求手環在勿擾模式下照樣響鈴，手環是否照做還沒有驗證；「讓手環響鈴」（鬧鐘）一律會這樣要求。")
             }
             Section {
                 NavigationLink("設定通知轉送") { ShortcutsHelpView() }

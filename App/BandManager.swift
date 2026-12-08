@@ -320,8 +320,15 @@ final class BandManager: NSObject, ObservableObject {
 
     // MARK: Calls (service 3)
 
+    /// Asks the band to ring even while its Do Not Disturb is on (contact packet parameter 9).
+    /// What the band does with it is not verified yet.
+    var ringDuringDoNotDisturb: Bool {
+        get { defaults.bool(forKey: "call.dndException") }
+        set { defaults.set(newValue, forKey: "call.dndException") }
+    }
+
     /// Makes the band ring continuously until `endCall`.
-    func startRinging(name: String, number: String) {
+    func startRinging(name: String, number: String, dndException: Bool? = nil) {
         guard sapReady else {
             log.add("來電時手環未連線，略過")
             return
@@ -329,7 +336,9 @@ final class BandManager: NSObject, ObservableObject {
         lastCaller = (name, number)
         callRinging = true
         send(service: SapService.call, CallCodec.enableNotification(true))
-        send(service: SapService.call, CallCodec.contactPacket(name: name, number: number))
+        let exception = dndException ?? ringDuringDoNotDisturb
+        send(service: SapService.call, CallCodec.contactPacket(name: name, number: number,
+                                                               dndException: exception))
         send(service: SapService.call, CallCodec.state(.ringing))
     }
 
@@ -371,7 +380,8 @@ final class BandManager: NSObject, ObservableObject {
         alarmToken += 1
         let token = alarmToken
         alarmRinging = true
-        startRinging(name: label, number: "")
+        // An alarm should wake you, so it always asks to ring through Do Not Disturb.
+        startRinging(name: label, number: "", dndException: true)
         log.add("鬧鐘響鈴：\(label)（最多 \(seconds) 秒）")
         after(TimeInterval(seconds), generation) { me in
             guard me.alarmToken == token else { return }
