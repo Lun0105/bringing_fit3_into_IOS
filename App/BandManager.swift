@@ -65,6 +65,8 @@ struct OutgoingNotification {
     var app: ForwardedApp
     var title: String
     var body: String
+    /// App name from the Shortcuts action (e.g. "LINE"); nil uses the source app's name.
+    var appName: String? = nil
     var created = Date()
 }
 
@@ -129,6 +131,14 @@ final class BandManager: NSObject, ObservableObject {
     private enum AckResult { case accepted, rejected, connectionLost }
     private var ackHandlers: [Int32: (AckResult) -> Void] = [:]
 
+    // MARK: Notification icons
+    private let icons = NotificationIconStore.shared
+    /// The band's icon format from its capability answer (0 = none known).
+    private var iconFormat = 0
+    /// Icons announced as new in this connection.
+    private var syncedIcons = Set<String>()
+    private let iconSender = NotificationIconSender()
+
     // MARK: Calls
     private(set) var callRinging = false
     private var lastCaller = (name: "", number: "")
@@ -172,6 +182,7 @@ final class BandManager: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        icons.iconDidChange = { [weak self] url in self?.syncedIcons.remove(url) }
         bandName = defaults.string(forKey: "band.name")
         softwareVersion = defaults.string(forKey: "band.softwareVersion")
         central = CBCentralManager(delegate: self, queue: nil, options: [
@@ -516,11 +527,25 @@ final class BandManager: NSObject, ObservableObject {
             return
         }
         let sequence = nextNotificationSequence()
+        let identity = icons.identity(for: n)
+        var iconURL: String?
+        var inlineIcon: [UInt8]?
+        var iconIsNew = false
+        if icons.enabled {
+            if [2, 3, 5].contains(iconFormat) {
+                // The band asks for the picture itself (message 3) when it needs it.
+                iconURL = identity.iconURL
+                iconIsNew = syncedIcons.insert(identity.iconURL).inserted
+            } else if iconFormat == 1 {
+                inlineIcon = NotificationIconCodec.encode(rgba: icons.rgba(for: identity, size: 35), size: 35, format: 1)
+            }
+        }
         let packet = NotificationCodec.newNotification(
-            sequence: sequence, title: n.title, text: n.body, appName: n.app.displayName,
-            packageName: n.app.packageName, when: n.created, appId: n.app.appId, category: n.app.category)
+            sequence: sequence, title: n.title, text: n.body, appName: identity.name,
+            packageName: identity.packageName, when: n.created, appId: identity.appId, category: n.app.category,
+            iconUrl: iconURL, iconBinary: inlineIcon, iconNewlyAdded: iconIsNew)
         send(service: SapService.notifications, packet)
-        let label = "\(n.app.displayName)：\(n.title)"
+        let label = "\(identity.name)：\(n.title)"
         var done = false
         ackHandlers[sequence] = { [weak self] ack in
             done = true
@@ -538,6 +563,42 @@ final class BandManager: NSObject, ObservableObject {
             let result = "已送出（手環未回覆確認）– \(label)"
             self?.log.add(result)
             completion?(result)
+        }
+    }
+
+    // MARK: Notification icons
+
+    /// The band asks for an app icon it was told about in a notification.
+    private func answerIconRequest(url: String, size: Int) {
+        var image: [UInt8] = []
+        if let identity = icons.identity(forURL: url) {
+            image = NotificationIconCodec.encode(rgba: icons.rgba(for: identity, size: size), size: size,
+                                                 format: iconFormat) ?? []
+            log.add("手環要求 \(identity.name) 的圖示（\(size)px）")
+        } else {
+            log.add("手環要求未知的圖示 \(url)")
+        }
+        let response = NotificationIconCodec.response(url: url, image: image, size: size)
+        if !image.isEmpty && response.count > NotificationIconCodec.directLimit {
+            handleIconUpdate(iconSender.enqueue(key: url, payload: response))
+        } else {
+            send(service: SapService.notifications, response)
+        }
+    }
+
+    private func handleIconUpdate(_ update: NotificationIconSender.Update) {
+        if update.acceptedKey != nil { log.add("手環已收到圖示") }
+        if let key = update.failedKey {
+            log.add("⚠️ 圖示傳送失敗")
+            syncedIcons.remove(key)
+        }
+        guard let batch = update.batch else { return }
+        for packet in batch.packets { send(service: SapService.notifications, packet, logged: false) }
+        log.add("TX 通知 圖示 \(batch.packets.count) 段")
+        let gen = generation
+        after(45, gen) { me in
+            guard me.iconSender.isCurrent(batch.version) else { return }
+            me.handleIconUpdate(me.iconSender.timeout(batch.version))
         }
     }
 
@@ -596,6 +657,8 @@ final class BandManager: NSObject, ObservableObject {
         healthProbePending = false
         pendingHealthRequestAt = nil
         callRinging = false
+        syncedIcons.removeAll()
+        iconSender.reset()
         for handler in ackHandlers.values { handler(.connectionLost) }
         ackHandlers.removeAll()
     }
@@ -625,12 +688,12 @@ final class BandManager: NSObject, ObservableObject {
         return single >= 100 ? single : p.maximumWriteValueLength(for: writeType)
     }
 
-    private func send(service: Int, _ message: [UInt8]) {
+    private func send(service: Int, _ message: [UInt8], logged: Bool = true) {
         guard sapReady, let p = peripheral else { return }
         do {
             let frames = try SapCodec.encodeMessage(service: service, message: message,
                                                     transportMtu: transportMtu, maxFrame: maxFrameLength(p))
-            log.add("TX \(SapService.name(service)) \(preview(message))")
+            if logged { log.add("TX \(SapService.name(service)) \(preview(message))") }
             writeQueue.append(contentsOf: frames)
             pump()
         } catch {
@@ -686,10 +749,16 @@ final class BandManager: NSObject, ObservableObject {
                 log.add("電量 \(reading.percent)%\(reading.charging ? "（充電中）" : "")")
             }
         case SapService.notifications:
-            if NotificationCodec.isIconCapability(message) {
+            if message.first == 62 {
+                handleIconUpdate(iconSender.acknowledge(message))
+            } else if let capability = NotificationIconCodec.parseCapability(message) {
+                iconFormat = capability.format
+                log.add("手環圖示格式 \(capability.format)，尺寸 \(capability.sizes.map(String.init).joined(separator: "/"))")
                 markNotificationsReady("手環回覆通知能力")
             } else if let ack = NotificationCodec.parseAck(message) {
                 ackHandlers.removeValue(forKey: ack.sequence)?(ack.accepted ? .accepted : .rejected)
+            } else if let request = NotificationIconCodec.parseRequest(message) {
+                answerIconRequest(url: request.url, size: request.size)
             }
         case SapService.call:
             if let action = CallCodec.parseBandAction(message) { handleCallAction(action) }

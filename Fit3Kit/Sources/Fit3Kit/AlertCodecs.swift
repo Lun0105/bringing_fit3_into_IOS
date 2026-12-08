@@ -15,9 +15,16 @@ public enum NotificationCodec {
 
     /// New notification. Message 0 shows a pop-up, message 5 is silent.
     /// Title/app name are cut to 60 UTF-8 bytes and the body to 100 bytes, as the official plugin does.
+    ///
+    /// An app icon is announced with `iconUrl` ("APP_ICON_<appId>"); the band then asks for the
+    /// image with message 3 (see `NotificationIconCodec`). `iconNewlyAdded` tells the band the
+    /// icon changed or was not sent yet in this connection. A band with the 1-bit icon format
+    /// takes the icon inline instead (`iconBinary`).
     public static func newNotification(sequence: Int32, title: String, text: String, appName: String,
                                        packageName: String, when date: Date, appId: Int,
-                                       popup: Bool = true, category: String? = nil) -> [UInt8] {
+                                       popup: Bool = true, category: String? = nil,
+                                       iconUrl: String? = nil, iconBinary: [UInt8]? = nil,
+                                       iconNewlyAdded: Bool = false) -> [UInt8] {
         precondition(sequence > 0)
         func shortText(_ id: UInt8, _ value: String) -> [UInt8] {
             let bytes = utf8Prefix(value, maxBytes: 60)
@@ -27,7 +34,10 @@ public enum NotificationCodec {
         let hasCategory = !(category ?? "").trimmingCharacters(in: .whitespaces).isEmpty
         let millis = Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
 
-        var out: [UInt8] = [0x80 | (popup ? 0 : 5), UInt8(10 + (hasCategory ? 1 : 0))]
+        let iconBinary = iconBinary.flatMap { $0.count <= 0xffff ? $0 : nil }
+        let extras = (hasCategory ? 1 : 0) + (iconBinary != nil ? 1 : 0) + (iconUrl != nil ? 1 : 0)
+            + (iconUrl != nil && iconNewlyAdded ? 1 : 0)
+        var out: [UInt8] = [0x80 | (popup ? 0 : 5), UInt8(10 + extras)]
         out += [0, 1]                               // normal notification
         out += [1] + LE.i32(sequence)
         out += shortText(6, String(appId))
@@ -38,6 +48,9 @@ public enum NotificationCodec {
         out += [15, 1]
         out += [16, 0]
         if hasCategory, let category { out += shortText(12, category) }
+        if let iconBinary { out += [7] + LE.u32(UInt32(iconBinary.count)) + iconBinary }
+        if let iconUrl { out += shortText(9, iconUrl) }
+        if iconUrl != nil && iconNewlyAdded { out += [19, 1] }
         out += shortText(18, packageName)
         return out
     }

@@ -125,11 +125,12 @@ struct ContentView: View {
 
     private var shortcutsSection: some View {
         Section {
-            NavigationLink("設定簡訊／郵件通知") { ShortcutsHelpView() }
+            NavigationLink("設定通知轉送") { ShortcutsHelpView() }
+            NavigationLink("通知圖示") { NotificationIconsView() }
         } header: {
             Text("通知轉送")
         } footer: {
-            Text("iOS 不允許 App 讀取其他 App 的通知，所以 LINE、WhatsApp 等通知無法轉送。簡訊和郵件可以透過「捷徑」自動化轉送。")
+            Text("通知透過「捷徑」自動化轉送。iOS 27 的捷徑可以在收到指定 App（例如 LINE）的通知時執行；較舊的 iOS 只能轉送簡訊和郵件。")
         }
     }
 
@@ -200,18 +201,27 @@ struct ScannerView: View {
 struct ShortcutsHelpView: View {
     var body: some View {
         List {
-            Section("簡訊／iMessage") {
-                Text("1. 打開「捷徑」App › 下方「自動化」› 新增自動化（右上角「＋」）。")
-                Text("2. 選擇觸發條件「訊息」。寄件人可以指定聯絡人；若畫面有「任何人」之類的選項也可以選。選「立即執行」，按「下一步」。")
-                Text("3. 新增動作，搜尋並選擇「傳送到 Galaxy Fit3」。")
-                Text("4. 點「標題」，從「捷徑輸入」選取寄件人；點「內容」，從「捷徑輸入」選取訊息內容；「來源 App」選「訊息」。")
-                Text("5. 完成。之後收到符合條件的訊息時，手環會跳出通知。")
+            Section {
+                Text("1. 打開「捷徑」App › 「自動化」› 右上角「＋」，會打開一個新捷徑。")
+                Text("2. 在下方搜尋動作，從「自動化」類別加入「當我收到來自…的通知時」，選擇 App（例如 LINE）。「自動化操作」保持開啟，「通知」關閉。")
+                Text("3. 加入動作「傳送到 Galaxy Fit3」。")
+                Text("4. 點「標題」，選觸發條件的「通知」變數，再點一下它，屬性改成「標題」。「內容」一樣選「通知」，屬性改成「內容」。")
+                Text("5. 「App 名稱」填 LINE。手環會把 LINE 的通知分開，並顯示 LINE 的圖示（在「通知圖示」設定）。")
+                Text("不要選「捷徑輸入」：那會多出一個「從無位置接收」區塊，標題和內容會是空的。")
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("iOS 27：任何 App 的通知")
+            } footer: {
+                Text("簡訊和郵件也可以這樣做：觸發條件的 App 選「訊息」或「郵件」，「來源 App」選對應的項目。")
             }
-            Section("郵件") {
-                Text("同樣步驟，但觸發條件選「郵件」，「標題」用「寄件人」或「主旨」，「來源 App」選「郵件」。郵件必須是 iPhone 內建「郵件」App 收得到的帳號。")
+            Section("iOS 26 以前：簡訊／iMessage") {
+                Text("1. 「捷徑」App › 「自動化」› 新增自動化，觸發條件選「訊息」，選「立即執行」。")
+                Text("2. 加入動作「傳送到 Galaxy Fit3」。「標題」從「捷徑輸入」選寄件人，「內容」選訊息內容，「來源 App」選「訊息」。")
+                Text("郵件同樣步驟，觸發條件選「郵件」，「來源 App」選「郵件」。")
             }
             Section("注意") {
                 Text("手環需要在連線狀態。若暫時斷線，App 會排隊並在 2 分鐘內持續重試。")
+                Text("通知裡的照片和貼圖無法顯示，手環只顯示文字。")
                 Text("iOS 各版本的「捷徑」選項名稱可能略有不同，以畫面為準。")
             }
         }

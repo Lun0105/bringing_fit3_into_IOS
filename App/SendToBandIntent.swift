@@ -22,7 +22,8 @@ enum ForwardedAppEntity: String, AppEnum {
 }
 
 /// Shortcuts action "傳送到 Galaxy Fit3". Used from a personal automation, e.g.
-/// "When I get a message" -> Send to Galaxy Fit3 (title = sender, text = message).
+/// "When I get a notification from LINE" -> Send to Galaxy Fit3 (title = notification title,
+/// text = notification body, app name = LINE).
 struct SendToBandIntent: AppIntent {
     static var title: LocalizedStringResource = "傳送到 Galaxy Fit3"
     static var description = IntentDescription("在 Galaxy Fit3 手環上顯示一則通知。")
@@ -37,14 +38,22 @@ struct SendToBandIntent: AppIntent {
     @Parameter(title: "來源 App", default: .messages)
     var app: ForwardedAppEntity
 
+    @Parameter(title: "App 名稱",
+               description: "例如 LINE。手環會把每個 App 的通知分開，並顯示這個 App 的圖示。留空就用「來源 App」。")
+    var appName: String?
+
     static var parameterSummary: some ParameterSummary {
-        Summary("把 \(\.$title)：\(\.$body) 以 \(\.$app) 傳送到手環")
+        Summary("把 \(\.$title)：\(\.$body) 以 \(\.$appName) 傳送到手環") {
+            \.$app
+        }
     }
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let result = await BandManager.shared.deliver(
-            OutgoingNotification(app: app.app, title: title.isEmpty ? app.app.displayName : title, body: body))
+            OutgoingNotification(app: app.app,
+                                 title: title.isEmpty ? (NotificationIconStore.clean(appName) ?? app.app.displayName) : title,
+                                 body: body, appName: appName))
         return .result(value: result)
     }
 }
