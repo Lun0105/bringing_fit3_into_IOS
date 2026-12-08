@@ -131,6 +131,7 @@ struct HeartRateDetailView: View {
                         }
                 }
                 .chartYScale(domain: rows.map(\.zone.label))
+                .chartXScale(domain: 0...(Int(Double(max(1, rows.map(\.minutes).max() ?? 1)) * 1.45) + 1))   // room for labels
                 .chartXAxis(.hidden)
                 .frame(height: 210)
                 .accessibilityLabel("各心率區間的估計時間")
@@ -234,9 +235,9 @@ struct SleepEpisodeCard: View {
             HStack {
                 StatView(title: "睡著", value: Fmt.duration(sleep.asleepMinutes))
                 StatView(title: "醒來次數", value: "\(sleep.awakenings)", unit: "次")
-                if let score = sleep.episode.score {
-                    StatView(title: "睡眠分數", value: "\(score)")
-                }
+            }
+            if let score = sleep.episode.score {
+                StatView(title: "睡眠分數", value: "\(score)")
             }
             if !segments.isEmpty {
                 Chart(segments) { item in

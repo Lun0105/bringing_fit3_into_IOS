@@ -104,6 +104,8 @@ struct StatView: View {
             Text(title).font(.caption).foregroundStyle(.secondary)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value).font(.title3.weight(.semibold)).monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 if !unit.isEmpty {
                     Text(unit).font(.caption).foregroundStyle(.secondary)
                 }

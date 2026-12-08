@@ -119,9 +119,6 @@ struct TrendView: View {
                 RuleMark(y: .value("目標", goal))
                     .foregroundStyle(Color.secondary)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                    .annotation(position: .top, alignment: .leading) {
-                        Text("目標 \(goal.formatted())").font(.caption2).foregroundStyle(.secondary)
-                    }
             }
             .chartXScale(domain: interval.start...interval.end)
             .chartXAxis {
@@ -138,6 +135,7 @@ struct TrendView: View {
             }
             .frame(height: 180)
             .accessibilityLabel("每天步數")
+            Text("虛線是每日目標 \(goal.formatted()) 步。").font(.caption).foregroundStyle(.secondary)
         }
     }
 
