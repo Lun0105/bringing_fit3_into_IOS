@@ -143,7 +143,11 @@ final class HealthStore: ObservableObject {
         return added
     }
 
+    /// Posted on the main queue whenever stored records change.
+    static let didChange = Notification.Name("HealthStore.didChange")
+
     private func recordsChanged() {
+        defer { NotificationCenter.default.post(name: Self.didChange, object: nil) }
         cache = [:]
         trendCache = [:]
         dayIndex = nil

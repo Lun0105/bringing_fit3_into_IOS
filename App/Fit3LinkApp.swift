@@ -11,6 +11,7 @@ struct Fit3LinkApp: App {
         _ = HealthStore.shared
         CallMonitor.shared.start()
         KeepAlive.shared.startIfEnabled()
+        Task { @MainActor in HealthKitExport.shared.start() }
     }
 
     var body: some Scene {

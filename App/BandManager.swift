@@ -349,6 +349,51 @@ final class BandManager: NSObject, ObservableObject {
         }
     }
 
+    // MARK: Alarm (rings like a call)
+
+    private var alarmToken = 0
+    private var alarmRinging = false
+
+    /// For the Shortcuts action: rings the band like an incoming call labelled `label`, until
+    /// `stopAlarm`, a press on the band, or `seconds`. No missed call is left. Waits up to
+    /// 20 seconds for the band to connect.
+    @MainActor
+    func ringAlarm(label: String, seconds: Int) async -> String {
+        if phase != .ready || !sapReady {
+            ensureConnecting()
+            var waited = 0
+            while (phase != .ready || !sapReady) && waited < 40 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                waited += 1
+            }
+            guard phase == .ready, sapReady else { return "手環沒有連線，無法響鈴" }
+        }
+        alarmToken += 1
+        let token = alarmToken
+        alarmRinging = true
+        startRinging(name: label, number: "")
+        log.add("鬧鐘響鈴：\(label)（最多 \(seconds) 秒）")
+        after(TimeInterval(seconds), generation) { me in
+            guard me.alarmToken == token else { return }
+            me.stopAlarm()
+        }
+        return "手環開始響鈴（最多 \(seconds) 秒）"
+    }
+
+    /// Stops the alarm ringing, without a missed-call entry.
+    @discardableResult
+    func stopAlarm() -> String {
+        alarmToken += 1
+        guard alarmRinging else { return "手環沒有在響鈴" }
+        alarmRinging = false
+        if callRinging {
+            callRinging = false
+            if sapReady { send(service: SapService.call, CallCodec.state(.idle)) }
+        }
+        log.add("鬧鐘停止響鈴")
+        return "手環已停止響鈴"
+    }
+
     private func handleCallAction(_ action: CallCodec.BandAction) {
         log.add("手環來電按鈕：\(action)")
         switch action {
@@ -357,6 +402,12 @@ final class BandManager: NSObject, ObservableObject {
             if callRinging {
                 callRinging = false
                 send(service: SapService.call, CallCodec.state(.idle))
+            }
+            if alarmRinging {
+                alarmRinging = false
+                alarmToken += 1
+                lastResult = "已在手環上停止鬧鐘"
+                return
             }
             lastResult = "iPhone 不允許從手環拒接，已讓手環停止響鈴"
         case .silence:
@@ -657,6 +708,7 @@ final class BandManager: NSObject, ObservableObject {
         healthProbePending = false
         pendingHealthRequestAt = nil
         callRinging = false
+        alarmRinging = false
         syncedIcons.removeAll()
         iconSender.reset()
         for handler in ackHandlers.values { handler(.connectionLost) }

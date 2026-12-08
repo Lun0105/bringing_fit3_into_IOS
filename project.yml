@@ -35,7 +35,14 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSBluetoothAlwaysUsageDescription: Fit3 Link 需要藍牙來連線你的 Galaxy Fit3 手環，傳送通知、來電提醒並同步健康資料。
+        NSHealthUpdateUsageDescription: Fit3 Link 會把手環的步數、距離、活動能量、心率、血氧和睡眠寫入「健康」。
+        NSHealthShareUsageDescription: Fit3 Link 只寫入資料到「健康」，不會讀取你的健康資料。
         UIBackgroundModes: [bluetooth-central, audio]
+    entitlements:
+      path: App/Fit3Link.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
     settings:
       base:
         # ⚠️ Change this to something unique (a free Apple ID cannot use an id someone else registered).

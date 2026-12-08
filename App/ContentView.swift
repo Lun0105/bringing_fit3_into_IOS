@@ -96,9 +96,32 @@ struct SettingsView: View {
     @State private var showLog = false
     @State private var confirmForget = false
     @State private var keepAlive = KeepAlive.shared.enabled
+    @ObservedObject private var healthKit = HealthKitExport.shared
 
     var body: some View {
         List {
+            Section {
+                Toggle("寫入 Apple「健康」", isOn: Binding(
+                    get: { healthKit.enabled },
+                    set: { on in Task { await healthKit.setEnabled(on) } }))
+                if healthKit.running {
+                    HStack(spacing: 10) {
+                        ProgressView(value: healthKit.progress ?? 0)
+                        Text("寫入中").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if !healthKit.status.isEmpty {
+                    Text(healthKit.status).font(.footnote).foregroundStyle(.secondary)
+                }
+                if healthKit.enabled {
+                    Button("全部重新寫入") { healthKit.rewriteAll() }
+                        .disabled(healthKit.running)
+                }
+            } header: {
+                Text("Apple 健康")
+            } footer: {
+                Text("寫入步數、步行＋跑步距離、活動能量、心率、血氧和睡眠，包含匯入的 Samsung Health 資料，之後收到新資料會自動寫入。壓力、睡眠分數和 App 估計的靜息心率在「健康」裡沒有對應項目，不會寫入。第一次資料較多，要幾分鐘，請讓 App 留在前景。")
+            }
             Section {
                 Toggle("在背景保持執行（來電提醒需要）", isOn: $keepAlive)
                     .onChange(of: keepAlive) { _, newValue in KeepAlive.shared.enabled = newValue }
@@ -199,6 +222,12 @@ struct ShortcutsHelpView: View {
                 Text("1. 「捷徑」App › 「自動化」› 新增自動化，觸發條件選「訊息」，選「立即執行」。")
                 Text("2. 加入動作「傳送到 Galaxy Fit3」。「標題」從「捷徑輸入」選寄件人，「內容」選訊息內容，「來源 App」選「訊息」。")
                 Text("郵件同樣步驟，觸發條件選「郵件」，「來源 App」選「郵件」。")
+            }
+            Section("鬧鐘：讓手環震動") {
+                Text("1. 「捷徑」App › 「自動化」› 「＋」，觸發條件選「鬧鐘」›「響起時」（可以選任何鬧鐘或指定一個），選「立即執行」。")
+                Text("2. 加入動作「讓手環響鈴」。「顯示文字」是手環上顯示的字，「最長秒數」到了會自動停止（預設 60 秒）。")
+                Text("3. 再新增一個自動化：「鬧鐘」›「被停止時」，加入動作「停止手環響鈴」。想要延後時也停止，就再加一個「被延後時」。")
+                Text("在手環上按掉來電畫面也會停止。手環上不會留下未接來電。")
             }
             Section("注意") {
                 Text("手環需要在連線狀態。若暫時斷線，App 會排隊並在 2 分鐘內持續重試。")

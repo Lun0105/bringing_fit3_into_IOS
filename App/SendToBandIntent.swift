@@ -58,6 +58,44 @@ struct SendToBandIntent: AppIntent {
     }
 }
 
+/// Shortcuts action "讓手環響鈴": rings the band like an incoming call, e.g. from a
+/// "When my alarm goes off" automation.
+struct RingBandIntent: AppIntent {
+    static var title: LocalizedStringResource = "讓手環響鈴"
+    static var description = IntentDescription("讓 Galaxy Fit3 像來電一樣持續震動，直到在手環上按掉、執行「停止手環響鈴」或時間到。可以搭配「鬧鐘響起時」自動化。")
+    static var openAppWhenRun = false
+
+    @Parameter(title: "顯示文字", default: "鬧鐘")
+    var label: String
+
+    @Parameter(title: "最長秒數", description: "5 到 600 秒。", default: 60)
+    var seconds: Int
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("讓手環顯示 \(\.$label) 並響鈴，最多 \(\.$seconds) 秒")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let text = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = await BandManager.shared.ringAlarm(label: text.isEmpty ? "鬧鐘" : text,
+                                                        seconds: min(600, max(5, seconds)))
+        return .result(value: result)
+    }
+}
+
+/// Shortcuts action "停止手環響鈴", e.g. from a "When my alarm is stopped" automation.
+struct StopBandRingingIntent: AppIntent {
+    static var title: LocalizedStringResource = "停止手環響鈴"
+    static var description = IntentDescription("停止「讓手環響鈴」開始的震動。")
+    static var openAppWhenRun = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        .result(value: BandManager.shared.stopAlarm())
+    }
+}
+
 struct Fit3LinkShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: SendToBandIntent(),
