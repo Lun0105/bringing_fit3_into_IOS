@@ -2,145 +2,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
 
+/// Opens on the health data. Top right: the band (status, tests, watch faces) and settings.
 struct ContentView: View {
     @EnvironmentObject var band: BandManager
-    @EnvironmentObject var health: HealthStore
-    @State private var showScanner = false
-    @State private var showLog = false
-    @State private var confirmForget = false
-    @State private var keepAlive = KeepAlive.shared.enabled
 
     var body: some View {
         NavigationStack {
-            List {
-                statusSection
-                if band.hasSavedBand { actionsSection }
-                healthSection
-                if band.hasSavedBand { watchFaceSection }
-                callSection
-                shortcutsSection
-                maintenanceSection
-            }
-            .navigationTitle("Fit3 Link")
-            .sheet(isPresented: $showScanner) { ScannerView() }
-            .sheet(isPresented: $showLog) { LogView() }
-            .confirmationDialog("要忘記這支手環嗎？", isPresented: $confirmForget, titleVisibility: .visible) {
-                Button("忘記手環", role: .destructive) { band.forgetBand() }
-            } message: {
-                Text("之後要重新搜尋配對。若也要解除 iPhone 的藍牙配對，請到「設定 › 藍牙」把手環「忘記此裝置」。")
-            }
-        }
-    }
-
-    // MARK: Sections
-
-    private var statusSection: some View {
-        Section("手環") {
-            LabeledContent("狀態") {
-                HStack(spacing: 6) {
-                    Circle().fill(band.phase == .ready ? Color.green : Color.orange).frame(width: 8, height: 8)
-                    Text(band.phase.rawValue)
-                }
-            }
-            if let name = band.bandName { LabeledContent("名稱", value: name) }
-            if let battery = band.battery {
-                LabeledContent("電量", value: "\(battery.percent)%\(battery.charging ? "（充電中）" : "")")
-            }
-            if let version = band.softwareVersion { LabeledContent("韌體", value: version) }
-            if !band.lastResult.isEmpty {
-                Text(band.lastResult).font(.footnote).foregroundStyle(.secondary)
-            }
-            Button(band.hasSavedBand ? "更換手環" : "搜尋 Galaxy Fit3") { showScanner = true }
-        }
-    }
-
-    private var actionsSection: some View {
-        Section("測試") {
-            Button("傳送測試通知") { band.sendTestNotification() }
-                .disabled(band.phase != .ready)
-            Button("測試來電（響 10 秒）") { band.sendTestCall() }
-                .disabled(band.phase != .ready)
-            Button("同步時間與電量") {
-                band.syncTime()
-                band.requestBattery()
-            }
-            .disabled(band.phase != .ready)
-        }
-    }
-
-    private var healthSection: some View {
-        let today = health.summary(for: Date())
-        return Section {
-            NavigationLink {
-                HealthView()
-            } label: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("今天").font(.subheadline.weight(.semibold))
-                    HStack(spacing: 14) {
-                        Label("\(today.steps) 步", systemImage: "figure.walk")
-                        if let hr = today.heartRates.last {
-                            Label("\(hr.value) bpm", systemImage: "heart.fill")
+            HealthView()
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        NavigationLink {
+                            BandView()
+                        } label: {
+                            Image(systemName: band.phase == .ready ? "applewatch" : "applewatch.slash")
                         }
-                        if today.totalSleepMinutes > 0 {
-                            Label(Fmt.duration(today.totalSleepMinutes), systemImage: "bed.double.fill")
+                        .accessibilityLabel("手環")
+                        NavigationLink {
+                            SettingsView()
+                        } label: {
+                            Image(systemName: "gearshape")
                         }
+                        .accessibilityLabel("設定")
                     }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .labelStyle(.titleAndIcon)
                 }
-            }
-            if !band.healthStatus.isEmpty {
-                Text(band.healthStatus).font(.footnote).foregroundStyle(.secondary)
-            }
-            Button("立即同步健康資料") { band.requestHealthSync() }
-                .disabled(band.phase != .ready)
-        } header: {
-            Text("健康資料")
-        } footer: {
-            Text("點進去可以看每天的步數圓環、時間軸、心率區間、睡眠階段，以及每週／每月趨勢。資料只存在這支 iPhone 的 App 裡。")
-        }
-    }
-
-    private var watchFaceSection: some View {
-        Section {
-            NavigationLink("切換錶面") { WatchFaceView() }
-        } header: {
-            Text("錶面")
-        } footer: {
-            Text("可以切換手環上已經安裝的錶面。iPhone 無法安裝新錶面。")
-        }
-    }
-
-    private var callSection: some View {
-        Section {
-            Toggle("在背景保持執行（來電提醒需要）", isOn: $keepAlive)
-                .onChange(of: keepAlive) { _, newValue in KeepAlive.shared.enabled = newValue }
-        } header: {
-            Text("來電提醒")
-        } footer: {
-            Text("iOS 只在 App 執行中才通知來電，所以要開啟這個開關，手環才會在來電時響鈴。代價是比較耗電。iOS 不提供來電者姓名與號碼，手環只會顯示「\(CallMonitor.callerLabel)」，也無法從手環拒接。從多工畫面把 App 滑掉會停止所有功能。")
-        }
-    }
-
-    private var shortcutsSection: some View {
-        Section {
-            NavigationLink("設定通知轉送") { ShortcutsHelpView() }
-            NavigationLink("通知圖示") { NotificationIconsView() }
-        } header: {
-            Text("通知轉送")
-        } footer: {
-            Text("通知透過「捷徑」自動化轉送。iOS 27 的捷徑可以在收到指定 App（例如 LINE）的通知時執行；較舊的 iOS 只能轉送簡訊和郵件。")
-        }
-    }
-
-    private var maintenanceSection: some View {
-        Section("維護") {
-            Button("重新連線") { band.reconnect() }.disabled(!band.hasSavedBand)
-            Button("查看紀錄") { showLog = true }
-            if band.hasSavedBand {
-                Button("忘記手環", role: .destructive) { confirmForget = true }
-            }
         }
     }
 
@@ -149,6 +33,103 @@ struct ContentView: View {
         f.locale = Locale(identifier: "zh_Hant_TW")
         f.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "M/d HH:mm"
         return f.string(from: date)
+    }
+}
+
+// MARK: - Band
+
+/// The band: connection status, battery, tests and watch faces.
+struct BandView: View {
+    @EnvironmentObject var band: BandManager
+    @State private var showScanner = false
+
+    var body: some View {
+        List {
+            Section("手環") {
+                LabeledContent("狀態") {
+                    HStack(spacing: 6) {
+                        Circle().fill(band.phase == .ready ? Color.green : Color.orange).frame(width: 8, height: 8)
+                        Text(band.phase.rawValue)
+                    }
+                }
+                if let name = band.bandName { LabeledContent("名稱", value: name) }
+                if let battery = band.battery {
+                    LabeledContent("電量", value: "\(battery.percent)%\(battery.charging ? "（充電中）" : "")")
+                }
+                if let version = band.softwareVersion { LabeledContent("韌體", value: version) }
+                if !band.lastResult.isEmpty {
+                    Text(band.lastResult).font(.footnote).foregroundStyle(.secondary)
+                }
+                Button(band.hasSavedBand ? "更換手環" : "搜尋 Galaxy Fit3") { showScanner = true }
+            }
+            if band.hasSavedBand {
+                Section("測試") {
+                    Button("傳送測試通知") { band.sendTestNotification() }
+                        .disabled(band.phase != .ready)
+                    Button("測試來電（響 10 秒）") { band.sendTestCall() }
+                        .disabled(band.phase != .ready)
+                    Button("同步時間與電量") {
+                        band.syncTime()
+                        band.requestBattery()
+                    }
+                    .disabled(band.phase != .ready)
+                }
+                Section {
+                    NavigationLink("切換錶面") { WatchFaceView() }
+                } header: {
+                    Text("錶面")
+                } footer: {
+                    Text("可以切換手環上已經安裝的錶面。iPhone 無法安裝新錶面。")
+                }
+            }
+        }
+        .navigationTitle("手環")
+        .sheet(isPresented: $showScanner) { ScannerView() }
+    }
+}
+
+// MARK: - Settings
+
+/// App settings: calls, notification forwarding, icons and maintenance.
+struct SettingsView: View {
+    @EnvironmentObject var band: BandManager
+    @State private var showLog = false
+    @State private var confirmForget = false
+    @State private var keepAlive = KeepAlive.shared.enabled
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("在背景保持執行（來電提醒需要）", isOn: $keepAlive)
+                    .onChange(of: keepAlive) { _, newValue in KeepAlive.shared.enabled = newValue }
+            } header: {
+                Text("來電提醒")
+            } footer: {
+                Text("iOS 只在 App 執行中才通知來電，所以要開啟這個開關，手環才會在來電時響鈴。代價是比較耗電。iOS 不提供來電者姓名與號碼，手環只會顯示「\(CallMonitor.callerLabel)」，也無法從手環拒接。從多工畫面把 App 滑掉會停止所有功能。")
+            }
+            Section {
+                NavigationLink("設定通知轉送") { ShortcutsHelpView() }
+                NavigationLink("通知圖示") { NotificationIconsView() }
+            } header: {
+                Text("通知轉送")
+            } footer: {
+                Text("通知透過「捷徑」自動化轉送。iOS 27 的捷徑可以在收到指定 App（例如 LINE）的通知時執行；較舊的 iOS 只能轉送簡訊和郵件。")
+            }
+            Section("維護") {
+                Button("重新連線") { band.reconnect() }.disabled(!band.hasSavedBand)
+                Button("查看紀錄") { showLog = true }
+                if band.hasSavedBand {
+                    Button("忘記手環", role: .destructive) { confirmForget = true }
+                }
+            }
+        }
+        .navigationTitle("設定")
+        .sheet(isPresented: $showLog) { LogView() }
+        .confirmationDialog("要忘記這支手環嗎？", isPresented: $confirmForget, titleVisibility: .visible) {
+            Button("忘記手環", role: .destructive) { band.forgetBand() }
+        } message: {
+            Text("之後要重新搜尋配對。若也要解除 iPhone 的藍牙配對，請到「設定 › 藍牙」把手環「忘記此裝置」。")
+        }
     }
 }
 

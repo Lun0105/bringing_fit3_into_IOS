@@ -16,10 +16,21 @@ struct HealthView: View {
     @State private var scope: Scope = .day
     @State private var day = Calendar.current.startOfDay(for: Date())
     @State private var anchor = Date()
+    @State private var showScanner = false
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
+                if !band.hasSavedBand {
+                    Card(title: "尚未連接手環") {
+                        Text("連接 Galaxy Fit3 後，手環的步數、心率、睡眠等資料會自動同步到這裡。")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button("搜尋 Galaxy Fit3") { showScanner = true }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+
                 Picker("範圍", selection: $scope) {
                     ForEach(Scope.allCases) { item in
                         Text(item.rawValue).tag(item)
@@ -43,6 +54,7 @@ struct HealthView: View {
         .background(Palette.page)
         .navigationTitle("健康資料")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showScanner) { ScannerView() }
     }
 }
 
