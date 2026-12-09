@@ -240,30 +240,9 @@ struct SleepEpisodeCard: View {
                 StatView(title: "睡眠分數", value: "\(score)")
             }
             if !segments.isEmpty {
-                Chart(segments) { item in
-                    RectangleMark(xStart: .value("開始", item.stage.start), xEnd: .value("結束", item.stage.end),
-                                  y: .value("階段", item.stage.kind.label), height: .ratio(0.6))
-                        .foregroundStyle(by: .value("階段", item.stage.kind.label))
-                }
-                .chartForegroundStyleScale(domain: SleepStage.Kind.displayOrder.map(\.label),
-                                           range: SleepStage.Kind.displayOrder.map(\.color))
-                .chartYScale(domain: SleepStage.Kind.displayOrder.map(\.label))
-                .chartXScale(domain: sleep.episode.start...sleep.episode.end)
-                .chartLegend(.hidden)   // the y axis names every row
-                .chartYAxis {
-                    // Names left of the plot, centred on each row, so they never sit under the bars.
-                    AxisMarks(position: .leading) { _ in
-                        AxisValueLabel(horizontalSpacing: 6)
-                    }
-                }
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                        AxisGridLine().foregroundStyle(Palette.grid)
-                        AxisValueLabel(format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())
-                    }
-                }
-                .frame(height: 160)
-                .accessibilityLabel("睡眠階段")
+                SleepStageRows(episode: sleep.episode, stages: sleep.stages)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("睡眠階段")
 
                 ForEach(SleepStage.Kind.displayOrder, id: \.self) { kind in
                     let minutes = sleep.minutes(kind)
@@ -292,6 +271,95 @@ struct SleepEpisodeCard: View {
 }
 
 // MARK: - SpO2 and stress
+
+/// One row per sleep stage: the name in its own column on the left and that stage's bars on
+/// the right, so names and bars can never overlap. Every row shares the same time scale.
+struct SleepStageRows: View {
+    let episode: SleepEpisode
+    let stages: [SleepStage]
+
+    private static let labelWidth: CGFloat = 64
+    private static let barHeight: CGFloat = 16
+
+    private struct Bar: Identifiable {
+        let id: Int
+        let start: Date
+        let end: Date
+    }
+
+    var body: some View {
+        let ticks = Self.ticks(from: episode.start, to: episode.end)
+        let kinds = SleepStage.Kind.displayOrder
+        VStack(spacing: 6) {
+            ForEach(kinds, id: \.self) { kind in
+                let bars = stages.enumerated()
+                    .filter { $0.element.kind == kind }
+                    .map { Bar(id: $0.offset, start: $0.element.start, end: $0.element.end) }
+                HStack(alignment: .top, spacing: 8) {
+                    Text(kind.label)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(width: Self.labelWidth, height: Self.barHeight, alignment: .leading)
+                    row(bars, color: kind.color, ticks: ticks)
+                }
+            }
+            // Times in their own row: axis labels inside the charts could shift one row's plot.
+            HStack(spacing: 8) {
+                Color.clear.frame(width: Self.labelWidth, height: 1)
+                GeometryReader { geo in
+                    let total = max(1, episode.end.timeIntervalSince(episode.start))
+                    ForEach(ticks, id: \.self) { tick in
+                        let x = CGFloat(tick.timeIntervalSince(episode.start) / total) * geo.size.width
+                        Text(Fmt.time(tick))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                            .position(x: min(max(x, 18), max(18, geo.size.width - 18)), y: 8)
+                    }
+                }
+                .frame(height: 16)
+            }
+        }
+    }
+
+    private func row(_ bars: [Bar], color: Color, ticks: [Date]) -> some View {
+        Chart(bars) { bar in
+            RectangleMark(xStart: .value("開始", bar.start), xEnd: .value("結束", bar.end),
+                          yStart: .value("下", 0), yEnd: .value("上", 1))
+                .foregroundStyle(color)
+        }
+        .chartXScale(domain: episode.start...episode.end)
+        .chartYScale(domain: 0...1)
+        .chartYAxis(.hidden)
+        .chartXAxis {
+            AxisMarks(values: ticks) { _ in
+                AxisGridLine().foregroundStyle(Palette.grid)
+            }
+        }
+        .chartLegend(.hidden)
+        .chartPlotStyle { plot in
+            plot.background(Color(uiColor: .tertiarySystemFill).opacity(0.5))
+        }
+        .frame(height: Self.barHeight)
+    }
+
+    /// Whole hours inside the episode, every 1, 2 or 3 hours depending on its length.
+    static func ticks(from start: Date, to end: Date) -> [Date] {
+        let calendar = Calendar.current
+        let hours = end.timeIntervalSince(start) / 3600
+        let step = hours <= 4 ? 1 : hours <= 8 ? 2 : 3
+        guard var t = calendar.nextDate(after: start, matching: DateComponents(minute: 0, second: 0),
+                                        matchingPolicy: .nextTime) else { return [] }
+        var result: [Date] = []
+        while t < end {
+            if calendar.component(.hour, from: t) % step == 0 { result.append(t) }
+            guard let next = calendar.date(byAdding: .hour, value: 1, to: t) else { break }
+            t = next
+        }
+        return result
+    }
+}
 
 struct VitalDetailView: View {
     enum Kind {
