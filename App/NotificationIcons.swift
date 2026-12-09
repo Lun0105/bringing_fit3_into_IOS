@@ -5,8 +5,10 @@ import Combine
 
 /// The app identity and icon the band shows for forwarded notifications.
 ///
-/// iOS does not let an app read other apps' icons, so each app gets a generated icon (a coloured
-/// circle with the name's first letter) unless the user picks a picture for it. Each app name gets
+/// iOS does not let an app read other apps' icons, so each app gets a generated icon (a symbol for
+/// the built-in sources, a coloured circle with the name's first letter for other apps) unless the
+/// user picks a picture or downloads the app's icon from the App Store. Icons that are not square
+/// sit on black, the band's background. Each app name gets
 /// its own app id, so the band groups notifications by app. Used on the main queue only.
 final class NotificationIconStore: ObservableObject {
     static let shared = NotificationIconStore()
@@ -149,8 +151,15 @@ final class NotificationIconStore: ObservableObject {
         let picture = picture(for: identity)
         return UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format).image { _ in
             let rect = CGRect(x: 0, y: 0, width: size, height: size)
+            // Black wherever the icon is not square (corners, round pictures, transparency).
+            UIColor.black.setFill()
+            UIRectFill(rect)
             if let picture {
                 picture.draw(in: rect)
+                return
+            }
+            if let app = ForwardedApp.allCases.first(where: { $0.appId == identity.appId }) {
+                Self.drawBuiltIn(app, in: rect)
                 return
             }
             Self.color(for: identity.name).setFill()
@@ -184,6 +193,42 @@ final class NotificationIconStore: ObservableObject {
     }
 
     // MARK: Generated icons
+
+    /// The built-in sources: a white symbol on a rounded square in the source's colour.
+    private static func drawBuiltIn(_ app: ForwardedApp, in rect: CGRect) {
+        let symbol: String
+        switch app {
+        case .messages: symbol = "message.fill"
+        case .mail: symbol = "envelope.fill"
+        case .other: symbol = "bell.fill"
+        case .test: symbol = "applewatch"
+        }
+        let side = rect.width
+        let base = color(for: app.displayName)
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+        base.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        let top = UIColor(hue: hue, saturation: max(0, saturation - 0.15), brightness: min(1, brightness + 0.12), alpha: 1)
+        let shape = UIBezierPath(roundedRect: rect, cornerRadius: side * 0.2237)
+        guard let context = UIGraphicsGetCurrentContext(),
+              let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                        colors: [top.cgColor, base.cgColor] as CFArray, locations: [0, 1]) else {
+            base.setFill()
+            shape.fill()
+            return
+        }
+        context.saveGState()
+        shape.addClip()
+        context.drawLinearGradient(gradient, start: CGPoint(x: rect.midX, y: rect.minY),
+                                   end: CGPoint(x: rect.midX, y: rect.maxY), options: [])
+        context.restoreGState()
+        let configuration = UIImage.SymbolConfiguration(pointSize: side * 0.5, weight: .semibold)
+        guard let image = UIImage(systemName: symbol, withConfiguration: configuration)?
+            .withTintColor(.white, renderingMode: .alwaysOriginal) else { return }
+        let scale = min(side * 0.6 / image.size.width, side * 0.6 / image.size.height)
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        image.draw(in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                              width: size.width, height: size.height))
+    }
 
     private static let knownColors: [String: UInt32] = [
         "line": 0x06C755, "messenger": 0x0084FF, "whatsapp": 0x25D366, "telegram": 0x2AABEE,

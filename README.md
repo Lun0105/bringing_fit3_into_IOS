@@ -144,7 +144,13 @@ open Fit3Link.xcodeproj
 
 ### App 圖示
 
-App 右上角齒輪 ⚙︎ → 「通知轉送 › 通知圖示」可以設定手環上顯示的圖示。iOS 不讓 App 讀取其他 App 的圖示，所以預設是彩色圓形加上 App 名稱的第一個字；想要真正的圖示，可以在主畫面截圖、在「照片」裁成只剩圖示的正方形，再到這裡選那張圖片。
+App 右上角齒輪 ⚙︎ → 「通知轉送 › 通知圖示」可以設定手環上顯示的圖示。
+
+- **內建來源**（訊息、郵件、通知、Fit3 Link）有內建的圖示：圓角方塊加上白色符號。
+- **LINE、Gmail、Messenger、Instagram**：按「下載 LINE、Gmail、Messenger、Instagram 的圖示」，App 會從 App Store 下載這幾個 App 的圖示。捷徑裡的「App 名稱」要填一樣的名字。
+- **其他 App**：點那個 App 的「更換」›「從 App Store 下載…」搜尋並選擇，或「從照片選擇…」（在主畫面截圖、在「照片」裁成只剩圖示的正方形）。沒有設定的 App 會用彩色圓形加上名稱的第一個字。
+- 圖示不是方形的地方（圓角、圓形圖示、透明的部分）都會用黑色（手環的背景色）填滿。
+- 圖示是在你的 iPhone 上從 App Store 下載的（Apple 的公開搜尋服務），只存在這支 iPhone 上，本專案不附帶任何其他 App 的圖示。
 
 - 「App 名稱」相同的通知會用同一個圖示，手環上也會歸在一起。
 - 手環會把同一個 App 的通知放在一起，並只顯示第一則的標題，所以 App 預設在內容前加上寄件人（例如「小明：晚上見」）。不需要的話，可以在齒輪 ⚙︎ →「通知轉送」關掉「內容前加上寄件人」。
@@ -304,6 +310,7 @@ Fit3Link/
 │   ├── KeepAlive.swift      背景保持（靜音播放）
 │   ├── SendToBandIntent.swift  「捷徑」動作（傳送通知、讓手環響鈴）
 │   ├── NotificationIcons.swift  通知的 App 圖示（產生、自訂圖片）
+│   ├── AppStoreIcons.swift  從 App Store 下載 App 圖示
 │   ├── NotificationIconsView.swift  通知圖示設定
 │   └── ContentView.swift    主畫面（健康資料）、手環頁、設定頁
 └── Fit3Kit/             協定核心（純 Swift，可在 Mac／Linux 測試）
