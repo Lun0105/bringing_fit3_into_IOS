@@ -39,6 +39,30 @@ public enum HealthCodec {
     public static let dataStress = 19
     public static let dataSpO2 = 112
 
+    /// The record data type of a SYNC_DATA message (byte 5), if it has one.
+    public static func dataType(_ message: [UInt8]) -> Int? {
+        guard message.count >= 6, message[0] == 0x82, message[2] == 0xE0 else { return nil }
+        return Int(message[5])
+    }
+
+    /// A readable name for a record data type, for the log.
+    public static func dataTypeName(_ type: Int?) -> String {
+        switch type {
+        case dataSteps?: return "步數"
+        case dataHeartRate?: return "心率"
+        case dataSleep?: return "睡眠"
+        case dataSleepStage?: return "睡眠階段"
+        case dataStress?: return "壓力"
+        case dataSpO2?: return "血氧"
+        case let t?: return "類型 \(t)"
+        case nil: return "未知類型"
+        }
+    }
+
+    /// The data types this codec decodes.
+    public static let decodedDataTypes: Set<Int> = [dataSteps, dataHeartRate, dataSleep, dataSleepStage,
+                                                    dataStress, dataSpO2]
+
     /// Health timestamps are seconds since 1990-01-01T00:00:00Z.
     static let epoch1990: Int64 = 631_152_000
 

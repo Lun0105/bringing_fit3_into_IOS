@@ -208,4 +208,13 @@ final class HealthRecordTests: XCTestCase {
         let data = try JSONEncoder().encode(r)
         XCTAssertEqual(try JSONDecoder().decode([HealthRecord].self, from: data), r)
     }
+
+    func testDataTypeOfSyncData() {
+        XCTAssertEqual(HealthCodec.dataType([0x82, 3, 0xE0, 1, 0, 17, 0]), 17)
+        XCTAssertNil(HealthCodec.dataType([0x42, 2, 0xE0, 1, 0, 17]))
+        XCTAssertNil(HealthCodec.dataType([0x82, 3, 0xE0]))
+        XCTAssertEqual(HealthCodec.dataTypeName(17), "睡眠階段")
+        XCTAssertEqual(HealthCodec.dataTypeName(99), "類型 99")
+        XCTAssertTrue(HealthCodec.decodedDataTypes.contains(HealthCodec.dataSleepStage))
+    }
 }

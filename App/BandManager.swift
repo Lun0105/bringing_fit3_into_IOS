@@ -546,6 +546,12 @@ final class BandManager: NSObject, ObservableObject {
 
         let incoming = HealthCodec.handle(payload)
         if incoming.event == .syncData {
+            let type = HealthCodec.dataType(payload)
+            log.add("健康資料（\(HealthCodec.dataTypeName(type))）：解析出 \(incoming.records.count) 筆")
+            if incoming.records.isEmpty, let type, HealthCodec.decodedDataTypes.contains(type) {
+                // Kept whole so that a layout the parser does not know can be studied later.
+                log.add("⚠️ 這筆\(HealthCodec.dataTypeName(type))資料無法解析，完整內容：\(payload.hex)")
+            }
             do {
                 try HealthStore.shared.persist(incoming.records)
             } catch {
