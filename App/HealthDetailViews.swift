@@ -242,7 +242,7 @@ struct SleepEpisodeCard: View {
             if !segments.isEmpty {
                 Chart(segments) { item in
                     RectangleMark(xStart: .value("開始", item.stage.start), xEnd: .value("結束", item.stage.end),
-                                  y: .value("階段", item.stage.kind.label))
+                                  y: .value("階段", item.stage.kind.label), height: .ratio(0.6))
                         .foregroundStyle(by: .value("階段", item.stage.kind.label))
                 }
                 .chartForegroundStyleScale(domain: SleepStage.Kind.displayOrder.map(\.label),
@@ -250,6 +250,12 @@ struct SleepEpisodeCard: View {
                 .chartYScale(domain: SleepStage.Kind.displayOrder.map(\.label))
                 .chartXScale(domain: sleep.episode.start...sleep.episode.end)
                 .chartLegend(.hidden)   // the y axis names every row
+                .chartYAxis {
+                    // Names left of the plot, centred on each row, so they never sit under the bars.
+                    AxisMarks(position: .leading) { _ in
+                        AxisValueLabel(horizontalSpacing: 6)
+                    }
+                }
                 .chartXAxis {
                     AxisMarks(values: .automatic(desiredCount: 4)) { _ in
                         AxisGridLine().foregroundStyle(Palette.grid)

@@ -121,12 +121,15 @@ struct ChartCallout: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text(value).font(.caption.weight(.semibold))
+            Text(title).font(.caption2).foregroundStyle(Color(uiColor: .secondaryLabel))
+            Text(value).font(.caption.weight(.semibold)).foregroundStyle(Color(uiColor: .label))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+        // A solid colour: a material behind a chart annotation can render as a black box.
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(uiColor: .separator), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
     }
 }
 
