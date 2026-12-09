@@ -50,10 +50,15 @@ struct SendToBandIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
-        let result = await BandManager.shared.deliver(
+        let band = BandManager.shared
+        let sender = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The band shows every notification of one app under the first one's title, so the
+        // text says who sent it.
+        let text = band.prefixSender && !sender.isEmpty && !body.hasPrefix(sender) ? "\(sender)：\(body)" : body
+        let result = await band.deliver(
             OutgoingNotification(app: app.app,
                                  title: title.isEmpty ? (NotificationIconStore.clean(appName) ?? app.app.displayName) : title,
-                                 body: body, appName: appName))
+                                 body: text, appName: appName))
         return .result(value: result)
     }
 }

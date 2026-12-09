@@ -320,6 +320,13 @@ final class BandManager: NSObject, ObservableObject {
 
     // MARK: Calls (service 3)
 
+    /// Puts the sender (the notification title) in front of the text, because the band groups
+    /// notifications by app and shows the first one's title for the group. On by default.
+    var prefixSender: Bool {
+        get { defaults.object(forKey: "notify.prefixSender") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "notify.prefixSender") }
+    }
+
     /// Asks the band to ring even while its Do Not Disturb is on (contact packet parameter 9).
     /// What the band does with it is not verified yet.
     var ringDuringDoNotDisturb: Bool {
@@ -551,7 +558,14 @@ final class BandManager: NSObject, ObservableObject {
             if incoming.records.isEmpty, let type, HealthCodec.decodedDataTypes.contains(type) {
                 // Kept whole so that a layout the parser does not know can be studied later.
                 log.add("⚠️ 這筆\(HealthCodec.dataTypeName(type))資料無法解析，完整內容：\(payload.hex)")
+                HealthCapture.shared.add("SYNC_DATA type=\(type) undecoded", payload)
+            } else if let type, !HealthCodec.decodedDataTypes.contains(type) {
+                HealthCapture.shared.add("SYNC_DATA type=\(type)", payload)
+                log.add("已保存未解析的健康資料（\(HealthCodec.dataTypeName(type))，\(payload.count) bytes）")
             }
+        } else if incoming.event == .wearableMessage || incoming.event == .other {
+            HealthCapture.shared.add(incoming.event == .wearableMessage ? "WEARABLE_MESSAGE" : "OTHER", payload)
+            log.add("已保存未解析的健康訊息（\(payload.count) bytes）")
             do {
                 try HealthStore.shared.persist(incoming.records)
             } catch {

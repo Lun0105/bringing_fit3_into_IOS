@@ -14,9 +14,17 @@ struct ContentView: View {
                         NavigationLink {
                             BandView()
                         } label: {
-                            Image(systemName: band.phase == .ready ? "applewatch" : "applewatch.slash")
+                            HStack(spacing: 3) {
+                                Image(systemName: band.phase == .ready ? "applewatch" : "applewatch.slash")
+                                if let battery = band.battery, band.phase == .ready {
+                                    Text("\(battery.percent)%").font(.subheadline).monospacedDigit()
+                                    if battery.charging {
+                                        Image(systemName: "bolt.fill").font(.caption2)
+                                    }
+                                }
+                            }
                         }
-                        .accessibilityLabel("手環")
+                        .accessibilityLabel(band.battery.map { "手環，電量 \($0.percent)%" } ?? "手環")
                         NavigationLink {
                             SettingsView()
                         } label: {
@@ -97,6 +105,7 @@ struct SettingsView: View {
     @State private var confirmForget = false
     @State private var keepAlive = KeepAlive.shared.enabled
     @State private var ringDuringDND = BandManager.shared.ringDuringDoNotDisturb
+    @State private var prefixSender = BandManager.shared.prefixSender
     @ObservedObject private var healthKit = HealthKitExport.shared
 
     var body: some View {
@@ -136,10 +145,12 @@ struct SettingsView: View {
             Section {
                 NavigationLink("設定通知轉送") { ShortcutsHelpView() }
                 NavigationLink("通知圖示") { NotificationIconsView() }
+                Toggle("內容前加上寄件人", isOn: $prefixSender)
+                    .onChange(of: prefixSender) { _, newValue in BandManager.shared.prefixSender = newValue }
             } header: {
                 Text("通知轉送")
             } footer: {
-                Text("通知透過「捷徑」自動化轉送。iOS 27 的捷徑可以在收到指定 App（例如 LINE）的通知時執行；較舊的 iOS 只能轉送簡訊和郵件。")
+                Text("通知透過「捷徑」自動化轉送。iOS 27 的捷徑可以在收到指定 App（例如 LINE）的通知時執行；較舊的 iOS 只能轉送簡訊和郵件。手環會把同一個 App 的通知放在一起，並顯示第一則的標題，所以預設在內容前加上寄件人，例如「小明：晚上見」。")
             }
             Section("維護") {
                 Button("重新連線") { band.reconnect() }.disabled(!band.hasSavedBand)
@@ -266,7 +277,14 @@ struct LogView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("關閉") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: log.text) { Image(systemName: "square.and.arrow.up") }
+                    Menu {
+                        ShareLink("分享紀錄", item: log.text)
+                        if HealthCapture.shared.hasData {
+                            ShareLink("分享未解析的健康資料", item: HealthCapture.fileURL)
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
                 }
                 ToolbarItem(placement: .destructiveAction) { Button("清除") { log.clear() } }
             }
