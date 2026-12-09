@@ -1,0 +1,9 @@
+// Copy this file to Config/Local.xcconfig and fill in your own values.
+// Config/Local.xcconfig is not uploaded to GitHub.
+
+// Something unique: a free Apple ID cannot use an id someone else registered.
+PRODUCT_BUNDLE_IDENTIFIER = com.example.fit3link.yourname
+
+// Your (Personal) Team ID, 10 letters and digits. Leave it empty to pick the team in
+// Xcode › Signing & Capabilities each time instead.
+DEVELOPMENT_TEAM =

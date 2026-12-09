@@ -56,11 +56,20 @@ brew install xcodegen
 cd 下載後的路徑/Fit3Link
 ```
 
-用文字編輯器打開 `project.yml`，把這一行改成獨一無二的名稱（例如把 `CHANGEME` 換成你的英文名字）：
+建立你自己的簽署設定檔（只存在你的電腦，不會上傳到 GitHub，所以之後 `git pull` 不會跟它衝突）：
 
-```yaml
-PRODUCT_BUNDLE_IDENTIFIER: com.example.fit3link.CHANGEME
+```bash
+cp Config/Local.xcconfig.example Config/Local.xcconfig
+open -e Config/Local.xcconfig
 ```
+
+把 `PRODUCT_BUNDLE_IDENTIFIER` 改成獨一無二的名稱（例如把 `yourname` 換成你的英文名字），存檔：
+
+```
+PRODUCT_BUNDLE_IDENTIFIER = com.example.fit3link.yourname
+```
+
+請不要修改 `project.yml`，否則之後更新時會卡住。
 
 然後產生專案並打開：
 
@@ -76,7 +85,9 @@ open Fit3Link.xcodeproj
 3. **Team** 選你的名字（Personal Team）。
 4. 背景模式（藍牙、音訊）已經寫在專案設定裡，不需要另外加。
 
-> 想讓之後重新執行 `xcodegen` 也保留這個設定，可以把 Team ID 填進 `project.yml` 的 `DEVELOPMENT_TEAM`。
+> 想讓之後重新執行 `xcodegen` 也保留 Team，可以在選好 Team 之後，在終端機執行
+> `grep -m1 DEVELOPMENT_TEAM Fit3Link.xcodeproj/project.pbxproj` 查出 Team ID（10 個英數字），
+> 填進 `Config/Local.xcconfig` 的 `DEVELOPMENT_TEAM = ` 後面。
 
 ### 3. 安裝到 iPhone
 
@@ -277,6 +288,7 @@ App 沒辦法讀取 iPhone 的鬧鐘，所以要用「捷徑」自動化：
 ```
 Fit3Link/
 ├── project.yml          XcodeGen 專案定義
+├── Config/              簽署設定（Signing.xcconfig；你自己的 Local.xcconfig 不會上傳）
 ├── App/                 iOS App（SwiftUI）
 │   ├── BandManager.swift    藍牙連線、SAP 協定、通知、來電、健康資料交換
 │   ├── HealthStore.swift    健康資料本機儲存（存好才回覆手環）

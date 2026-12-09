@@ -5,3 +5,4 @@ App/Fit3Link.entitlements
 DerivedData/
 .DS_Store
 xcuserdata/
+Config/Local.xcconfig
