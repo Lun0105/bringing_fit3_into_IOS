@@ -12,6 +12,7 @@
 |---|---|
 | `994b144` | 睡眠階段圖改成每個階段一列，名稱在左邊固定一欄（前一版名稱仍壓到長條） |
 | `27b38f1` | bundle id 和 Team 改放在不上傳的 `Config/Local.xcconfig`，`project.yml` 不用再改 |
+| `c255faa` | 內建來源的圖示（圓角方塊＋符號）；從 App Store 下載 LINE、Gmail、Messenger、Instagram 等 App 圖示；非方形處填黑色 |
 
 ## 已安裝、但還沒回報實測結果
 
