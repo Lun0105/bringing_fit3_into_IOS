@@ -52,12 +52,13 @@ struct SendToBandIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let band = BandManager.shared
         let sender = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        // The band shows every notification of one app under the first one's title, so the
-        // text says who sent it.
+        let appTitle = NotificationIconStore.clean(appName) ?? app.app.displayName
+        // The band shows every notification of one app under the first one's title. So the title
+        // is the app's name, which is right for the whole group, and the text says who sent it.
         let text = band.prefixSender && !sender.isEmpty && !body.hasPrefix(sender) ? "\(sender)：\(body)" : body
         let result = await band.deliver(
             OutgoingNotification(app: app.app,
-                                 title: title.isEmpty ? (NotificationIconStore.clean(appName) ?? app.app.displayName) : title,
+                                 title: band.prefixSender || sender.isEmpty ? appTitle : title,
                                  body: text, appName: appName))
         return .result(value: result)
     }

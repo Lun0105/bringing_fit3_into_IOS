@@ -320,8 +320,9 @@ final class BandManager: NSObject, ObservableObject {
 
     // MARK: Calls (service 3)
 
-    /// Puts the sender (the notification title) in front of the text, because the band groups
-    /// notifications by app and shows the first one's title for the group. On by default.
+    /// Puts the sender (the notification title) in front of the text and uses the app's name as
+    /// the title, because the band groups notifications by app and shows the first one's title for
+    /// the whole group. On by default.
     var prefixSender: Bool {
         get { defaults.object(forKey: "notify.prefixSender") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "notify.prefixSender") }
@@ -626,7 +627,7 @@ final class BandManager: NSObject, ObservableObject {
             packageName: identity.packageName, when: n.created, appId: identity.appId, category: n.app.category,
             iconUrl: iconURL, iconBinary: inlineIcon, iconNewlyAdded: iconIsNew)
         send(service: SapService.notifications, packet)
-        let label = "\(identity.name)：\(n.title)"
+        let label = "\(identity.name)：\(n.title == identity.name ? n.body : n.title)"
         var done = false
         ackHandlers[sequence] = { [weak self] ack in
             done = true

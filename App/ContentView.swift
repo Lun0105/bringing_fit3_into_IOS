@@ -145,12 +145,12 @@ struct SettingsView: View {
             Section {
                 NavigationLink("設定通知轉送") { ShortcutsHelpView() }
                 NavigationLink("通知圖示") { NotificationIconsView() }
-                Toggle("內容前加上寄件人", isOn: $prefixSender)
+                Toggle("標題用 App 名稱，內容前加寄件人", isOn: $prefixSender)
                     .onChange(of: prefixSender) { _, newValue in BandManager.shared.prefixSender = newValue }
             } header: {
                 Text("通知轉送")
             } footer: {
-                Text("通知透過「捷徑」自動化轉送。iOS 27 的捷徑可以在收到指定 App（例如 LINE）的通知時執行；較舊的 iOS 只能轉送簡訊和郵件。手環會把同一個 App 的通知放在一起，並顯示第一則的標題，所以預設在內容前加上寄件人，例如「小明：晚上見」。")
+                Text("通知透過「捷徑」自動化轉送。iOS 27 的捷徑可以在收到指定 App（例如 LINE）的通知時執行；較舊的 iOS 只能轉送簡訊和郵件。手環會把同一個 App 的通知放在一起，整組只顯示第一則的標題，所以預設標題用 App 名稱（例如「LINE」），內容前加上寄件人（例如「小明：晚上見」）。")
             }
             Section("維護") {
                 Button("重新連線") { band.reconnect() }.disabled(!band.hasSavedBand)
