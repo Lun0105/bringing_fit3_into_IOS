@@ -249,6 +249,48 @@ final class HealthRecordTests: XCTestCase {
         XCTAssertTrue(HealthCodec.parseRecords(Array(packet.dropLast())).isEmpty)
     }
 
+    func testSleepArchiveRoundTrip() {
+        let end = Date(timeIntervalSince1970: 1_790_000_000), start = end - 7 * 3600
+        let sleep = vitalPacket(16, [[1] + healthTime(start), [2] + healthTime(end), [83, 75]])
+        var stage: [UInt8] = [0x82, 3, 0xE0, 2, 0, 17, 0, 1]
+        stage += healthTime(start)
+        stage += [2]; stage += healthTime(start + 1800)
+        stage += [3]; stage += LE.u32(0)
+        stage += [5]; stage += healthTime(end)
+        stage += [82]; stage += LE.i32(40002)
+        stage += [85]; stage += [UInt8](repeating: 7, count: 16)
+        stage += [151]; stage += LE.u32(1)
+        stage += [153]; stage += LE.u32(1)
+        let steps: [UInt8] = [0x82, 3, 0xE0, 3, 0, 7, 0]
+        let raw139: [UInt8] = [0x82, 3, 0xE0, 4, 0, 139, 0, 1, 2]
+
+        XCTAssertTrue(HealthArchive.shouldArchive(sleep))
+        XCTAssertTrue(HealthArchive.shouldArchive(stage))
+        XCTAssertTrue(HealthArchive.shouldArchive(raw139))
+        XCTAssertFalse(HealthArchive.shouldArchive(steps))
+        XCTAssertFalse(HealthArchive.shouldArchive([0x03, 0xE0, 1, 0]))
+
+        let utc = TimeZone(identifier: "UTC")!
+        let line = HealthArchive.line(date: end, message: sleep, timeZone: utc)
+        XCTAssertTrue(line.hasPrefix("2026-09-21T14:13:20Z SYNC_DATA type=16 \(sleep.count)B "))
+        XCTAssertTrue(line.hasSuffix("\n"))
+
+        let text = line + "\n" + "not a message\n" + "2026-12-10T08:00:00+08:00 SYNC_DATA type=17 3B zz\n"
+            + HealthArchive.line(date: end, message: stage, timeZone: utc)
+            + HealthArchive.line(date: end, message: raw139, timeZone: utc)
+        XCTAssertEqual(HealthArchive.messages(in: text), [sleep, stage, raw139])
+
+        let records = HealthArchive.records(in: text)
+        XCTAssertEqual(records.count, 2)
+        guard case .sleep(let episode)? = records.first else { return XCTFail() }
+        XCTAssertEqual(episode.start, start)
+        XCTAssertEqual(episode.end, end)
+        XCTAssertEqual(episode.score, 75)
+        guard case .sleepStage(let s)? = records.last else { return XCTFail() }
+        XCTAssertEqual(s.kind, .light)
+        XCTAssertEqual(s.end, start + 1800)
+    }
+
     func testLargeDataReassemblyAndAck() {
         let payload: [UInt8] = [0x82, 3, 0xE0, 0x6D, 0x28, 7] + (0..<200).map { UInt8($0) }
         let rx = HealthLargeDataReceiver()

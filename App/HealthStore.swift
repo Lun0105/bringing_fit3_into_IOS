@@ -70,8 +70,11 @@ final class HealthStore: ObservableObject {
     // MARK: Records from the band
 
     /// Saves records durably. Throws if they could not be written; the caller must then NOT
-    /// acknowledge the batch, so the band sends it again later.
-    func persist(_ incoming: [HealthRecord]) throws {
+    /// acknowledge the batch, so the band sends it again later. `fromBand` is false for records
+    /// imported again from the sleep archive: they do not count as a new sync. Returns how many
+    /// records were added or changed.
+    @discardableResult
+    func persist(_ incoming: [HealthRecord], fromBand: Bool = true) throws -> Int {
         let now = Date()
         // A band with a wrong clock must not create future data.
         let accepted = incoming.filter { $0.latestDate <= now.addingTimeInterval(5 * 60) }
@@ -99,12 +102,13 @@ final class HealthStore: ObservableObject {
             try write(days: dirty, from: next)
             records = next
             recordsChanged()
-            log.add("健康資料：收到 \(incoming.count) 筆，新增或更新 \(changed) 筆")
+            if fromBand { log.add("健康資料：收到 \(incoming.count) 筆，新增或更新 \(changed) 筆") }
         }
-        if !incoming.isEmpty {
+        if fromBand, !incoming.isEmpty {
             lastRecordsAt = now
             UserDefaults.standard.set(now, forKey: "health.lastRecordsAt")
         }
+        return changed
     }
 
     // MARK: Imported records

@@ -554,6 +554,8 @@ final class BandManager: NSObject, ObservableObject {
 
         let incoming = HealthCodec.handle(payload)
         if incoming.event == .syncData {
+            // Sleep arrives only once, so it is kept as received before anything else can fail.
+            SleepArchive.shared.add(payload)
             let type = HealthCodec.dataType(payload)
             log.add("健康資料（\(HealthCodec.dataTypeName(type))）：解析出 \(incoming.records.count) 筆")
             if incoming.records.isEmpty, let type, HealthCodec.decodedDataTypes.contains(type) {
