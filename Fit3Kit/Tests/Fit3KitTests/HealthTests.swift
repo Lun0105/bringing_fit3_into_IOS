@@ -263,10 +263,12 @@ final class HealthRecordTests: XCTestCase {
         stage += [153]; stage += LE.u32(1)
         let steps: [UInt8] = [0x82, 3, 0xE0, 3, 0, 7, 0]
         let raw139: [UInt8] = [0x82, 3, 0xE0, 4, 0, 139, 0, 1, 2]
+        let o2 = vitalPacket(112, [[1] + healthTime(end - 60), [169, 96]])
 
         XCTAssertTrue(HealthArchive.shouldArchive(sleep))
         XCTAssertTrue(HealthArchive.shouldArchive(stage))
         XCTAssertTrue(HealthArchive.shouldArchive(raw139))
+        XCTAssertTrue(HealthArchive.shouldArchive(o2))
         XCTAssertFalse(HealthArchive.shouldArchive(steps))
         XCTAssertFalse(HealthArchive.shouldArchive([0x03, 0xE0, 1, 0]))
 
@@ -278,15 +280,17 @@ final class HealthRecordTests: XCTestCase {
         let text = line + "\n" + "not a message\n" + "2026-12-10T08:00:00+08:00 SYNC_DATA type=17 3B zz\n"
             + HealthArchive.line(date: end, message: stage, timeZone: utc)
             + HealthArchive.line(date: end, message: raw139, timeZone: utc)
-        XCTAssertEqual(HealthArchive.messages(in: text), [sleep, stage, raw139])
+            + HealthArchive.line(date: end, message: o2, timeZone: utc)
+        XCTAssertEqual(HealthArchive.messages(in: text), [sleep, stage, raw139, o2])
 
         let records = HealthArchive.records(in: text)
-        XCTAssertEqual(records.count, 2)
+        XCTAssertEqual(records.count, 3)
+        XCTAssertEqual(records.last, .spo2(VitalSample(date: end - 60, value: 96)))
         guard case .sleep(let episode)? = records.first else { return XCTFail() }
         XCTAssertEqual(episode.start, start)
         XCTAssertEqual(episode.end, end)
         XCTAssertEqual(episode.score, 75)
-        guard case .sleepStage(let s)? = records.last else { return XCTFail() }
+        guard case .sleepStage(let s)? = records.dropFirst().first else { return XCTFail() }
         XCTAssertEqual(s.kind, .light)
         XCTAssertEqual(s.end, start + 1800)
     }

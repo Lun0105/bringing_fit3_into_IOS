@@ -409,10 +409,18 @@ struct SyncCard: View {
             if let error = health.loadError {
                 Text(error).font(.footnote).foregroundStyle(.orange)
             }
-            Button("立即同步健康資料") { band.requestHealthSync() }
+            Button {
+                band.requestHealthSync()
+            } label: {
+                Label("立即同步健康資料", systemImage: "arrow.triangle.2.circlepath")
+            }
                 .buttonStyle(.bordered)
                 .disabled(band.phase != .ready)
-            Button("匯入 Samsung Health 資料…") { importing = true }
+            Button {
+                importing = true
+            } label: {
+                Label("匯入 Samsung Health 資料…", systemImage: "tray.and.arrow.down")
+            }
                 .buttonStyle(.bordered)
             Text("資料只存在這支 iPhone 的 App 裡，刪除 App 才會清除。")
                 .font(.caption)

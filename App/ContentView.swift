@@ -283,8 +283,8 @@ struct LogView: View {
                             ShareLink("分享未解析的健康資料", item: HealthCapture.fileURL)
                         }
                         if SleepArchive.shared.hasData {
-                            ShareLink("分享睡眠原始資料", item: SleepArchive.fileURL)
-                            Button("從睡眠備份重新匯入") { SleepArchive.shared.reimport() }
+                            ShareLink("分享睡眠與血氧原始資料", item: SleepArchive.fileURL)
+                            Button("從備份重新匯入睡眠與血氧") { SleepArchive.shared.reimport() }
                         }
                     } label: {
                         Image(systemName: "square.and.arrow.up")

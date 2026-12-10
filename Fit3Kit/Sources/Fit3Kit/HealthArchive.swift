@@ -3,14 +3,16 @@
 //
 // The band seems to send each night's sleep only once, after it has closed the night. The app
 // therefore keeps these SYNC_DATA messages exactly as received, whatever the parser made of
-// them, so they can be imported again later. One message per line, in the same layout as the
+// them, so they can be imported again later. Blood oxygen is kept too: its overnight
+// per-minute values sit in a blob (field 175) the parser does not decode yet. One message per line, in the same layout as the
 // capture file: "<ISO 8601 time> SYNC_DATA type=<n> <length>B <hex>".
 import Foundation
 
 public enum HealthArchive {
-    /// Sleep (16), sleep stages (17) and type 139, which arrived once with a sleep id in it and
-    /// is assumed to be sleep raw data (kept, not decoded).
-    public static let archivedTypes: Set<Int> = [HealthCodec.dataSleep, HealthCodec.dataSleepStage, 139]
+    /// Sleep (16), sleep stages (17), blood oxygen (112) and type 139, which arrived once with a
+    /// sleep id in it and is assumed to be sleep raw data (kept, not decoded).
+    public static let archivedTypes: Set<Int> = [HealthCodec.dataSleep, HealthCodec.dataSleepStage,
+                                                 HealthCodec.dataSpO2, 139]
 
     /// Whether a SYNC_DATA message belongs in the archive.
     public static func shouldArchive(_ message: [UInt8]) -> Bool {

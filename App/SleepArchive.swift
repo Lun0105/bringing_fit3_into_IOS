@@ -3,9 +3,9 @@
 import Foundation
 import Fit3Kit
 
-/// Keeps every sleep message from the band exactly as received, in a file that is never
-/// trimmed. The band appears to send a night's sleep only once, so if decoding or saving ever
-/// fails, the night can still be imported again from here. Main queue only.
+/// Keeps every sleep and blood oxygen message from the band exactly as received, in a file that
+/// is never trimmed. The band appears to send a night's data only once, so if decoding or saving
+/// ever fails, the night can still be imported again from here. Main queue only.
 final class SleepArchive {
     static let shared = SleepArchive()
 
@@ -43,11 +43,11 @@ final class SleepArchive {
                 try data.write(to: url, options: .atomic)
             }
         } catch {
-            log.add("⚠️ 睡眠原始資料無法備份：\(error.localizedDescription)")
+            log.add("⚠️ 原始資料無法備份：\(error.localizedDescription)")
             return false
         }
         known.insert(message.hex)
-        log.add("已備份睡眠原始資料（\(HealthCodec.dataTypeName(HealthCodec.dataType(message)))，\(message.count) bytes）")
+        log.add("已備份原始資料（\(HealthCodec.dataTypeName(HealthCodec.dataType(message)))，\(message.count) bytes）")
         return true
     }
 
