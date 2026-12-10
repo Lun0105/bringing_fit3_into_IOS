@@ -265,12 +265,13 @@ public enum HealthCodec {
     }
 
     /// Type 7: a "more" byte, then 12 fixed fields per record (field 23 is 1 byte, the rest 4).
+    /// One message can hold hundreds of records (a whole night); the loop bound is only a safety net.
     static func parseStepIntervals(_ m: [UInt8]) -> [StepInterval]? {
         guard m.count >= 8, m[0] == 0x82, m[2] == 0xE0, Int(m[5]) == dataSteps else { return nil }
         var result: [StepInterval] = []
         var i = 6
         let order: [UInt8] = [5, 1, 2, 3, 16, 17, 18, 19, 20, 21, 22, 23]
-        for _ in 0..<128 {
+        for _ in 0..<100_000 {
             if i >= m.count { return result.isEmpty ? nil : result }
             let more = m[i]; i += 1
             guard more <= 1 else { return nil }
@@ -298,11 +299,15 @@ public enum HealthCodec {
                 }
                 i += width
             }
-            guard let start, let count else { return nil }
-            guard (0...count).contains(walk), (0...count).contains(run),
+            // A well-formed record with an implausible value is skipped, not the whole batch.
+            guard let start, let count,
+                  (0...count).contains(walk), (0...count).contains(run),
                   distance.isFinite, (0...100_000).contains(distance),
                   calories.isFinite, (0...10_000).contains(calories),
-                  (0...86_400_000).contains(duration) else { return nil }
+                  (0...86_400_000).contains(duration) else {
+                if more == 0 { return result }
+                continue
+            }
             let startDate = healthDate(start)
             var endDate = end.map(healthDate) ?? startDate
             if endDate <= startDate { endDate = startDate.addingTimeInterval(60) }
@@ -322,7 +327,7 @@ public enum HealthCodec {
         guard [dataHeartRate, dataSleep, dataStress, dataSpO2].contains(type) else { return nil }
         var offset = 6
         var out: [HealthRecord] = []
-        for _ in 0..<128 {
+        for _ in 0..<100_000 {
             guard offset + 5 <= m.count else { return nil }
             let more = m[offset]; offset += 1
             guard more <= 1, let rawLength = LE.readI32(m, offset) else { return nil }

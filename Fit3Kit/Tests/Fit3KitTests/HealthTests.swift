@@ -118,6 +118,70 @@ final class HealthRecordTests: XCTestCase {
         XCTAssertEqual(steps, [11, 21, 11, 24])
     }
 
+    /// A night away from the phone gives one message with far more than 128 records (seen:
+    /// about 370 step intervals and 200 heart-rate records in one sync). All must be decoded.
+    func testBatchesWithManyRecords() {
+        let base: UInt32 = 0x4579_7B00
+        let device: [UInt8] = LE.u32(0x01B7_7400)
+        let trailer: [UInt8] = [5, 0x19, 1, 0x19, 2, 0x4C, 0x27, 3, 5, 3, 7, 0]
+        var steps: [UInt8] = [0x82, 3, 0xE0, 1, 0, 7]
+        let stepCount = 400
+        for n in 0..<stepCount {
+            let end: UInt32 = base + UInt32(n) * 60
+            var r: [UInt8] = [n == stepCount - 1 ? 0 : 1]
+            r += [5]; r += LE.u32(end)
+            r += [1]; r += LE.u32(end - 60)
+            r += [2]; r += LE.u32(end)
+            r += [3]; r += device
+            r += [0x10]; r += LE.u32(30)
+            r += [0x11]; r += LE.u32(Float(20).bitPattern)
+            r += [0x12]; r += LE.u32(Float(1).bitPattern)
+            r += [0x13]; r += LE.u32(Float(1).bitPattern)
+            r += [0x14]; r += LE.u32(0)
+            r += [0x15]; r += LE.u32(30)
+            r += [0x16]; r += LE.u32(60_000)
+            r += [0x17, 3]
+            steps += r
+        }
+        steps += trailer
+        XCTAssertEqual(HealthCodec.parseRecords(steps).count, stepCount)
+
+        var hr: [UInt8] = [0x82, 3, 0xE0, 2, 0, 10]
+        let hrCount = 220
+        for n in 0..<hrCount {
+            let at: UInt32 = base + UInt32(n) * 600
+            var f: [UInt8] = [1]; f += LE.u32(at)
+            f += [2]; f += LE.u32(at)
+            f += [5]; f += LE.u32(at)
+            f += [3]; f += device
+            f += [0x20, 60, 0x21, 60, 0x22, 60, 0x23, 0, 0x25, 0x20, 0x4E]
+            f += [0x97]; f += LE.u32(100_503)
+            f += [0x99]; f += LE.u32(100_505)
+            hr += [n == hrCount - 1 ? 0 : 1]
+            hr += LE.u32(UInt32(f.count))
+            hr += f
+        }
+        hr += trailer
+        XCTAssertEqual(HealthCodec.parseRecords(hr).count, hrCount)
+    }
+
+    /// One record with an implausible value is skipped; the rest of the batch is kept.
+    func testImplausibleStepRecordIsSkippedNotWholeBatch() {
+        let packet = h("""
+            82 03 E0 19 27 07 01
+            05 30 8F 19 45 01 F4 8E 19 45 02 30 8F 19 45 03 80 C8 A4 00
+            10 08 00 00 00 11 E0 16 F2 40 12 67 67 EB 3E 13 F2 19 E0 3E
+            14 00 00 00 00 15 09 00 00 00 16 C8 1B 00 00 17 03 00
+            05 E4 8F 19 45 01 A8 8F 19 45 02 E4 8F 19 45 03 80 C8 A4 00
+            10 15 00 00 00 11 E0 A6 67 41 12 C3 02 EE 3F 13 13 50 A4 3F
+            14 00 00 00 00 15 15 00 00 00 16 E0 38 00 00 17 03 00
+            """)
+        let steps = HealthCodec.parseRecords(packet).compactMap { r -> Int? in
+            if case .steps(let s) = r { return s.steps } else { return nil }
+        }
+        XCTAssertEqual(steps, [21])   // the first record claims 9 walking steps out of 8
+    }
+
     func testMalformedStepRecordIsRejected() {
         var packet = h("82 03 E0 19 27 07 00 05 30 8F 19 45 01 F4 8E 19 45 02 30 8F 19 45 03 80 C8 A4 00 10 08 00 00 00 11 E0 16 F2 40 12 67 67 EB 3E 13 F2 19 E0 3E 14 00 00 00 00 15 08 00 00 00 16 C8 1B 00 00 17 03")
         XCTAssertEqual(HealthCodec.parseRecords(packet).count, 1)
