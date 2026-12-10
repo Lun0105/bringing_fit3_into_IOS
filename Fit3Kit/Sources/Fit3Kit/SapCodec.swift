@@ -163,11 +163,13 @@ public enum SapCodec {
     }
 
     public static func decodeFrame(_ frame: [UInt8]) throws -> Fragment {
-        try ensure(frame.count >= 8, "Frame too short")
+        // Smallest frames: 2-byte prefix + 2-byte body + CRC (6), or 4-byte prefix + 2-byte body + CRC (8).
+        // The band ends some messages with a last fragment that carries a single byte (9 bytes in all).
+        try ensure(frame.count >= 6, "Frame too short")
         let shortLength = Int(frame[0])
         let shortOk = frame[0] == frame[1] && shortLength + 4 == frame.count
         let longLength = (shortLength << 8) | Int(frame[1])
-        let longOk = frame.count >= 10 && longLength + 6 == frame.count &&
+        let longOk = frame.count >= 8 && longLength + 6 == frame.count &&
             Array(frame[2...3]) == crcBytes(frame[0...1])
         let prefixSize: Int
         if shortOk { prefixSize = 2 } else if longOk { prefixSize = 4 } else {

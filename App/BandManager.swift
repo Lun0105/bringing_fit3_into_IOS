@@ -563,9 +563,6 @@ final class BandManager: NSObject, ObservableObject {
                 HealthCapture.shared.add("SYNC_DATA type=\(type)", payload)
                 log.add("已保存未解析的健康資料（\(HealthCodec.dataTypeName(type))，\(payload.count) bytes）")
             }
-        } else if incoming.event == .wearableMessage || incoming.event == .other {
-            HealthCapture.shared.add(incoming.event == .wearableMessage ? "WEARABLE_MESSAGE" : "OTHER", payload)
-            log.add("已保存未解析的健康訊息（\(payload.count) bytes）")
             do {
                 try HealthStore.shared.persist(incoming.records)
             } catch {
@@ -576,6 +573,9 @@ final class BandManager: NSObject, ObservableObject {
             }
             pendingHealthRequestAt = nil
             healthStatus = "已同步健康資料（\(Self.timeFormatter.string(from: Date()))）"
+        } else if incoming.event == .wearableMessage || incoming.event == .other {
+            HealthCapture.shared.add(incoming.event == .wearableMessage ? "WEARABLE_MESSAGE" : "OTHER", payload)
+            log.add("已保存未解析的健康訊息（\(payload.count) bytes）")
         }
         if let ack = transportAck { send(service: SapService.health, ack) }
         if let reply = incoming.reply { send(service: SapService.health, reply) }

@@ -45,6 +45,30 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(try SapCodec.decodeFrame(frame).payload, [0x02])
     }
 
+    func testOneByteLastFragmentIsAccepted() throws {
+        // Captured: the band ended an SpO2 batch chunk with this 9-byte frame (stream 2, sequence 1,
+        // payload 01). It used to be rejected as too short, so the batch never completed.
+        let last = try SapCodec.decodeFrame(h("000301400641019111"))
+        XCTAssertEqual(last.kind, 3)
+        XCTAssertEqual(last.stream, 2)
+        XCTAssertEqual(last.sequence, 1)
+        XCTAssertEqual(last.payload, [0x01])
+
+        let firstBody: [UInt8] = [1 << 1, 0x40, 10, 10] + [0x3f, 0x0a, 0xaa, 0xbb]
+        let first = try SapCodec.decodeFrame(try SapCodec.encodeTransportBody(firstBody, transportMtu: 500))
+        let assembler = SapReassembler()
+        XCTAssertNil(assembler.push(first))
+        let result = assembler.push(last)
+        XCTAssertEqual(result?.service, 10)
+        XCTAssertEqual(result?.message, [0x3f, 0x0a, 0xaa, 0xbb, 0x01])
+    }
+
+    func testOneByteLastFragmentWithShortPrefix() throws {
+        let frame = try SapCodec.encodeTransportBody([3 << 1, 0x01, 0x7e], transportMtu: 200)
+        XCTAssertEqual(frame.count, 7)
+        XCTAssertEqual(try SapCodec.decodeFrame(frame).payload, [0x7e])
+    }
+
     func testFragmentationRoundTrip() throws {
         for (mtu, maxFrame) in [(500, 500), (500, 182), (200, 200), (247, 100)] {
             let message = (0..<1500).map { UInt8($0 & 0xff) }
