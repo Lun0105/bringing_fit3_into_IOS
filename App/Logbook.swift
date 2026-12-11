@@ -8,7 +8,8 @@ final class Logbook: ObservableObject {
     static let shared = Logbook()
 
     @Published private(set) var lines: [String] = []
-    private let maxLines = 800
+    /// Enough for a whole night of syncs plus the morning, when the band sends sleep late.
+    private let maxLines = 5000
     private let formatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss.SSS"
