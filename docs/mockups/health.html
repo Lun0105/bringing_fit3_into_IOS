@@ -1,0 +1,54 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"><style>body{height:auto;min-height:844px;padding-bottom:44px}</style>
+<style>
+.ring { width: 118px; height: 118px; position: relative; flex: none; }
+.ring .c { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.stat .v { font-size: 20px; font-weight: 600; } .stat .u { font-size: 12px; color: #8e8e93; }
+.bars { display: flex; align-items: flex-end; gap: 3px; height: 46px; margin-top: 12px; }
+.bars div { flex: 1; background: #338ced; border-radius: 2px 2px 0 0; }
+.tile { background: #1c1c1e; border-radius: 14px; padding: 11px 12px; }
+.tile .h { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+.tile .v { font-size: 24px; font-weight: 600; margin-top: 4px; } .tile .v span { font-size: 13px; color: #8e8e93; font-weight: 400; }
+.tl { display: flex; gap: 10px; align-items: center; padding: 5px 0; }
+.tl .t { width: 42px; color: #8e8e93; font-size: 13px; }
+.dot { width: 26px; height: 26px; border-radius: 13px; display: flex; align-items: center; justify-content: center; flex: none; }
+</style></head><body>
+<div class="status"><span>9:41</span><span style="font-size:14px">●●●● ▭</span></div>
+<div class="nav"><span></span><span class="right">
+  <span class="row" style="gap:4px"><svg class="ico" viewBox="0 0 16 16"><rect x="4" y="1" width="8" height="14" rx="3" fill="none" stroke="#0a84ff" stroke-width="1.6"/></svg>78%</span>
+  <svg class="ico" style="width:20px;height:20px" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3" fill="none" stroke="#0a84ff" stroke-width="1.8"/><circle cx="10" cy="10" r="7.5" fill="none" stroke="#0a84ff" stroke-width="1.8" stroke-dasharray="3 2.2"/></svg>
+</span></div>
+<div class="title">健康資料</div>
+<div class="page">
+  <div class="row" style="justify-content:space-between;color:#0a84ff;font-size:17px"><span>‹</span><span style="color:#fff;font-weight:600">12月11日 星期五</span><span style="color:#3a3a3c">›</span></div>
+  <div class="card">
+    <div class="row" style="gap:20px">
+      <div class="ring"><svg viewBox="0 0 118 118" width="118" height="118"><circle cx="59" cy="59" r="51" fill="none" stroke="#1e3a5c" stroke-width="12"/>
+        <circle cx="59" cy="59" r="51" fill="none" stroke="#338ced" stroke-width="12" stroke-linecap="round" stroke-dasharray="320.4" stroke-dashoffset="80" transform="rotate(-90 59 59)"/></svg>
+        <div class="c"><b style="font-size:22px">4,512</b><span class="sec small">/ 6,000 步</span></div></div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="stat"><div class="u">距離</div><span class="v">3.2</span> <span class="u">公里</span></div>
+        <div class="stat"><div class="u">活動熱量</div><span class="v">186</span> <span class="u">大卡</span></div>
+        <div class="stat"><div class="u">活動時間</div><span class="v">48</span> <span class="u">分鐘</span></div>
+      </div>
+    </div>
+    <div class="bars"><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:30%"></div><div style="height:85%"></div><div style="height:40%"></div><div style="height:25%"></div><div style="height:55%"></div><div style="height:100%"></div><div style="height:20%"></div><div style="height:12%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div><div style="height:2%"></div></div>
+    <div class="row sec small" style="justify-content:space-between;margin-top:3px"><span>00</span><span>06</span><span>12</span><span>18</span></div>
+  </div>
+  <div class="grid2">
+    <div class="tile"><div class="h"><span style="color:#eb6263">♥</span>心率</div><div class="v">72 <span>bpm</span></div><div class="sec small">58–121 bpm</div></div>
+    <div class="tile"><div class="h"><span style="color:#9887ef">☾</span>睡眠</div><div class="v">6小時50分</div><div class="sec small">23:58–07:16</div></div>
+    <div class="tile"><div class="h"><span style="color:#00a888">●</span>血氧</div><div class="v">96 <span>%</span></div><div class="sec small">93–98 %</div></div>
+    <div class="tile"><div class="h"><span style="color:#e76624">≈</span>壓力</div><div class="v">31</div><div class="sec small">12–64</div></div>
+  </div>
+  <div class="card"><h3>時間軸</h3>
+    <div class="tl"><span class="t">07:16</span><span class="dot" style="background:rgba(152,135,239,.25);color:#9887ef">☀</span><div><div style="font-weight:600;font-size:14px">起床</div><div class="sec small">睡了 6小時50分（23:58 入睡）</div></div></div>
+    <div class="tl"><span class="t">08:05</span><span class="dot" style="background:rgba(51,140,237,.25);color:#338ced">➜</span><div><div style="font-weight:600;font-size:14px">活動 22 分鐘</div><div class="sec small">2,310 步・1.6 公里</div></div></div>
+  </div>
+  <div class="card"><h3>同步</h3>
+    <div style="font-size:14px">上次收到資料：09:38</div>
+    <div class="btn"><svg class="ico" viewBox="0 0 16 16"><path d="M13 6A5.5 5.5 0 0 0 3.2 4.6M3 10a5.5 5.5 0 0 0 9.8 1.4" fill="none" stroke="#0a84ff" stroke-width="1.6"/><path d="M3 1.5v3.4h3.4M13 14.5v-3.4H9.6" fill="none" stroke="#0a84ff" stroke-width="1.6"/></svg>立即同步健康資料</div><br>
+    <div class="btn"><svg class="ico" viewBox="0 0 16 16"><path d="M2 9v4.5h12V9M8 2v8M5 7l3 3 3-3" fill="none" stroke="#0a84ff" stroke-width="1.6"/></svg>匯入 Samsung Health 資料…</div>
+  </div>
+</div>
+<div class="note">示意圖，數據為虛構</div>
+</body></html>

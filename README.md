@@ -1,8 +1,28 @@
 # Fit3 Link：讓 Galaxy Fit3 在 iPhone 上繼續使用
 
+<p align="center"><img src="App/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="120" alt="Fit3 Link App 圖示"></p>
+
 Fit3 Link 是一個非官方的 iPhone App，直接用藍牙和三星 Galaxy Fit3（SM-R390）手環溝通，取代只支援 Android 的 Galaxy Wearable App。
 
 > ⚠️ 本專案與三星無關，是社群逆向工程的成果。請自行承擔使用風險。
+
+---
+
+## 介面示意
+
+<p align="center">
+  <img src="docs/images/screen-health.png" width="260" alt="健康資料主頁">
+  <img src="docs/images/screen-sleep.png" width="260" alt="睡眠詳細頁">
+  <img src="docs/images/screen-band.png" width="260" alt="手環頁">
+</p>
+
+由左到右：
+
+- **健康資料主頁**（打開 App 的第一頁）：步數圓環、每小時步數、心率／睡眠／血氧／壓力摘要、時間軸，以及同步與匯入按鈕。右上角是手環電量（點進去是手環頁）和設定。
+- **睡眠詳細頁**：每段睡眠的時間、睡著時間、醒來次數、分數，以及每個階段一列的睡眠階段圖。
+- **手環頁**：連線狀態、電量、韌體、測試功能和切換錶面。
+
+> 這三張是照 App 的版面重畫的示意圖，數據都是虛構的，不是實機截圖。原始檔在 `docs/mockups/`，執行 `node docs/mockups/render.js` 可以重新產生。
 
 ---
 
@@ -14,13 +34,13 @@ Fit3 Link 是一個非官方的 iPhone App，直接用藍牙和三星 Galaxy Fit
 | 時間、時區、語言同步 | 連線時自動同步；手機時區改變時也會同步。語言會跟著 iPhone（繁中 → 手環顯示繁中） | 同上 |
 | 電量 | 顯示手環電量與充電狀態 | 同上 |
 | 來電提醒 | 有電話時手環持續響鈴；沒接會留下未接來電 | 同上（需開啟「背景保持執行」） |
-| 通知轉送（LINE、簡訊、郵件…） | 透過 iOS「捷徑」自動化轉送，可顯示每個 App 的圖示 | 文字通知已在 iPhone（iOS 27）實測 LINE 轉送成功；App 圖示沿用 Fit3-App 的實作，尚未在 iPhone 上實測 |
+| 通知轉送（LINE、簡訊、郵件…） | 透過 iOS「捷徑」自動化轉送，可顯示每個 App 的圖示 | 已在 iPhone（iOS 27）實測 LINE 轉送成功，標題顯示 App 名稱、內容前加寄件人，LINE 圖示正常；Gmail 等其他圖示尚未實測 |
 | 健康資料（在 App 內顯示） | 步數圓環、時間軸、心率區間、睡眠階段，以及每週／每月趨勢 | 已在 iPhone 上實測可同步，數字和手環一致 |
-| 寫入 Apple「健康」 | 步數、距離、活動能量、心率、血氧、睡眠（含匯入的 Samsung Health 資料） | 尚未在 iPhone 上實測 |
-| 鬧鐘震動 | iPhone 鬧鐘響起時，透過「捷徑」自動化讓手環像來電一樣持續震動 | 沿用來電響鈴的流程；尚未在 iPhone 上實測 |
-| 切換錶面 | 切換手環上已安裝的錶面 | 協定沿用 Fit3-App 的實作與真實封包，Fit3Bridge 已在 iPhone 上實作 |
+| 寫入 Apple「健康」 | 步數、距離、活動能量、心率、血氧、睡眠（含匯入的 Samsung Health 資料） | 已在 iPhone 上實測 |
+| 鬧鐘震動 | iPhone 鬧鐘響起時，透過「捷徑」自動化讓手環像來電一樣持續震動；在手機按掉時手環也會停 | 已在 iPhone 上實測（手環勿擾時也會響） |
+| 切換錶面 | 切換手環上已安裝的錶面 | 已在 iPhone 上實測 |
 
-本專案的協定核心 `Fit3Kit` 有 83 個單元測試（協定部分大多使用從真實手環擷取的封包），全部通過。
+本專案的協定核心 `Fit3Kit` 有 86 個單元測試（協定部分大多使用從真實手環擷取的封包）。
 iOS App 的介面部分沒辦法在雲端編譯，第一次在 Xcode 建置時如果出現錯誤，請把錯誤訊息貼給我。
 
 ### iOS 做不到的事（任何第三方 App 都一樣）
@@ -316,7 +336,8 @@ Fit3Link/
 │   ├── AppStoreIcons.swift  從 App Store 下載 App 圖示
 │   ├── NotificationIconsView.swift  通知圖示設定
 │   └── ContentView.swift    主畫面（健康資料）、手環頁、設定頁
-└── Fit3Kit/             協定核心（純 Swift，可在 Mac／Linux 測試）
+├── Fit3Kit/             協定核心（純 Swift，可在 Mac／Linux 測試）
+└── docs/                README 用的介面示意圖（mockups/ 是原始檔）
 ```
 
 執行協定測試（在 Mac 上）：

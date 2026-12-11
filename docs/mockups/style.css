@@ -1,0 +1,25 @@
+/* Mockup style: iOS dark mode, grouped background. Fictional data only. */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { width: 390px; height: 844px; background: #000; color: #fff; overflow: hidden;
+  font-family: "PingFang TC", "WenQuanYi Zen Hei", sans-serif; font-size: 15px; position: relative; }
+.status { height: 47px; display: flex; justify-content: space-between; align-items: center; padding: 0 28px; font-weight: 600; font-size: 16px; }
+.nav { display: flex; justify-content: space-between; align-items: center; padding: 4px 16px 0; height: 44px; color: #0a84ff; font-size: 17px; }
+.nav .right { display: flex; gap: 18px; align-items: center; }
+.title { font-size: 32px; font-weight: 700; padding: 2px 16px 10px; }
+.page { padding: 0 16px; display: flex; flex-direction: column; gap: 12px; }
+.card { background: #1c1c1e; border-radius: 14px; padding: 14px; }
+.card h3 { font-size: 17px; font-weight: 600; margin-bottom: 10px; }
+.sec { color: #8e8e93; }
+.small { font-size: 12px; }
+.row { display: flex; align-items: center; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.btn { display: inline-flex; align-items: center; gap: 6px; background: rgba(10,132,255,.18); color: #0a84ff;
+  border-radius: 8px; padding: 7px 12px; font-size: 15px; margin-top: 8px; }
+.ico { width: 16px; height: 16px; display: inline-block; }
+.list { background: #1c1c1e; border-radius: 12px; overflow: hidden; }
+.list .item { display: flex; justify-content: space-between; align-items: center; padding: 11px 16px; border-bottom: .5px solid #38383a; font-size: 16px; }
+.list .item:last-child { border-bottom: none; }
+.list .link { color: #0a84ff; }
+.header { color: #8e8e93; font-size: 13px; padding: 14px 16px 6px; }
+.footer { color: #8e8e93; font-size: 12px; padding: 6px 16px 0; line-height: 1.4; }
+.note { position: absolute; bottom: 10px; width: 100%; text-align: center; color: #636366; font-size: 11px; }

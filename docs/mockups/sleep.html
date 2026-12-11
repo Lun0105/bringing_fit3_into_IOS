@@ -1,0 +1,42 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+.stats { display: flex; gap: 22px; margin: 10px 0 14px; }
+.stats .u { font-size: 12px; color: #8e8e93; } .stats b { font-size: 20px; font-weight: 600; }
+.chart { display: grid; grid-template-columns: 62px 1fr; row-gap: 6px; align-items: center; }
+.chart .lab { font-size: 12px; color: #8e8e93; }
+.lane { position: relative; height: 20px; background: rgba(255,255,255,.04); border-radius: 3px; }
+.lane i { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; }
+.axis { display: flex; justify-content: space-between; color: #8e8e93; font-size: 11px; margin: 4px 0 0 62px; }
+.leg { display: grid; grid-template-columns: 14px 1fr auto auto; gap: 8px 10px; align-items: center; font-size: 14px; }
+.leg .sw { width: 12px; height: 12px; border-radius: 3px; }
+</style></head><body>
+<div class="status"><span>9:41</span><span style="font-size:14px">●●●● ▭</span></div>
+<div class="nav"><span>‹ 健康資料</span><span></span></div>
+<div class="title">睡眠</div>
+<div class="page">
+  <div class="card">
+    <div class="stats" style="margin-top:0"><div><div class="u">總睡眠</div><b>6小時50分</b></div><div><div class="u">睡眠段數</div><b>1</b> <span class="u">段</span></div></div>
+    <div class="sec small">睡眠算在醒來的那一天；重疊的睡眠只算一次。</div>
+  </div>
+  <div class="card"><h3>夜間睡眠</h3>
+    <div class="sec">23:58 – 07:16</div>
+    <div class="stats"><div><div class="u">睡著</div><b>6小時50分</b></div><div><div class="u">醒來次數</div><b>3</b> <span class="u">次</span></div><div><div class="u">睡眠分數</div><b>81</b></div></div>
+    <div class="chart">
+      <span class="lab">清醒</span><div class="lane"><i style="left:0;width:3%;background:#e76624"></i><i style="left:38%;width:2%;background:#e76624"></i><i style="left:71%;width:3%;background:#e76624"></i><i style="left:97%;width:3%;background:#e76624"></i></div>
+      <span class="lab">快速動眼</span><div class="lane"><i style="left:22%;width:6%;background:#9887ef"></i><i style="left:46%;width:8%;background:#9887ef"></i><i style="left:66%;width:5%;background:#9887ef"></i><i style="left:86%;width:9%;background:#9887ef"></i></div>
+      <span class="lab">淺眠</span><div class="lane"><i style="left:3%;width:5%;background:#00a888"></i><i style="left:16%;width:6%;background:#00a888"></i><i style="left:28%;width:10%;background:#00a888"></i><i style="left:40%;width:6%;background:#00a888"></i><i style="left:54%;width:12%;background:#00a888"></i><i style="left:74%;width:12%;background:#00a888"></i><i style="left:95%;width:2%;background:#00a888"></i></div>
+      <span class="lab">深眠</span><div class="lane"><i style="left:8%;width:8%;background:#338ced"></i><i style="left:58%;width:6%;background:#338ced"></i></div>
+    </div>
+    <div class="axis"><span>00:00</span><span>02:00</span><span>04:00</span><span>06:00</span></div>
+  </div>
+  <div class="card"><h3>睡眠階段</h3>
+    <div class="leg">
+      <span class="sw" style="background:#e76624"></span><span>清醒</span><span>28分</span><span class="sec">6%</span>
+      <span class="sw" style="background:#9887ef"></span><span>快速動眼</span><span>1小時26分</span><span class="sec">20%</span>
+      <span class="sw" style="background:#00a888"></span><span>淺眠</span><span>4小時12分</span><span class="sec">59%</span>
+      <span class="sw" style="background:#338ced"></span><span>深眠</span><span>1小時12分</span><span class="sec">15%</span>
+    </div>
+  </div>
+</div>
+<div class="note">示意圖，數據為虛構</div>
+</body></html>
