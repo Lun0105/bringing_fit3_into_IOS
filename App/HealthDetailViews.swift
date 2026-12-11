@@ -234,15 +234,20 @@ struct SleepEpisodeCard: View {
                 .foregroundStyle(.secondary)
             HStack {
                 StatView(title: "睡著", value: Fmt.duration(sleep.asleepMinutes))
-                StatView(title: "醒來次數", value: "\(sleep.awakenings)", unit: "次")
+                if !sleep.stages.isEmpty {
+                    StatView(title: "醒來次數", value: "\(sleep.awakenings)", unit: "次")
+                }
             }
             if let score = sleep.episode.score {
                 StatView(title: "睡眠分數", value: "\(score)")
             }
             if !segments.isEmpty {
-                SleepStageRows(episode: sleep.episode, stages: sleep.stages)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("睡眠階段")
+                TimelineRows(start: sleep.episode.start, end: sleep.episode.end, rows: SleepStage.Kind.displayOrder.map { kind -> TimelineRows.Row in
+                    TimelineRows.Row(label: kind.label, color: kind.color,
+                                     bars: sleep.stages.filter { $0.kind == kind }.map { ($0.start, $0.end) })
+                })
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("睡眠階段")
 
                 ForEach(SleepStage.Kind.displayOrder, id: \.self) { kind in
                     let minutes = sleep.minutes(kind)
@@ -261,6 +266,9 @@ struct SleepEpisodeCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if let report = sleep.report {
+                SleepNightReportView(episode: sleep.episode, report: report, showsMovementNote: sleep.stages.isEmpty)
+            }
         }
     }
 
@@ -270,13 +278,87 @@ struct SleepEpisodeCard: View {
     }
 }
 
+/// What the band measured during one sleep: wrist movement minute by minute, heart rate and SpO2.
+/// No stages are inferred (see `SleepNightReport`).
+struct SleepNightReportView: View {
+    let episode: SleepEpisode
+    let report: SleepNightReport
+    /// Explain that the movement chart is not a stage chart (only when no stages are shown).
+    let showsMovementNote: Bool
+
+    private static let stillColor = Color.gray.opacity(0.45)
+    private static let movingColor = Palette.steps
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !report.moving.isEmpty {
+                Divider()
+                Text("整晚動作").font(.subheadline.weight(.semibold))
+                TimelineRows(start: episode.start, end: episode.end, rows: [
+                    TimelineRows.Row(label: "有動作", color: Self.movingColor, bars: runs(true)),
+                    TimelineRows.Row(label: "安穩", color: Self.stillColor, bars: runs(false)),
+                ])
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("整晚動作：動作 \(report.movementCount) 次，安穩 \(report.stillPercent ?? 0)%")
+                HStack {
+                    StatView(title: "動作次數", value: "\(report.movementCount)", unit: "次")
+                    StatView(title: "安穩比例", value: "\(report.stillPercent ?? 0)", unit: "%")
+                    StatView(title: "最長安穩", value: Fmt.duration(report.longestStillMinutes))
+                }
+            }
+            if report.lowestHeartRate != nil || report.lowestSpO2 != nil {
+                if report.moving.isEmpty { Divider() }
+                HStack {
+                    if let low = report.lowestHeartRate, let average = report.averageHeartRate {
+                        StatView(title: "心率 最低／平均", value: "\(low)／\(average)", unit: "bpm")
+                    }
+                    if let low = report.lowestSpO2 {
+                        StatView(title: "血氧最低", value: "\(low)", unit: "%")
+                        StatView(title: "血氧低於 90%", value: "\(report.spo2Below90)", unit: "筆")
+                    }
+                }
+            }
+            if showsMovementNote && !report.moving.isEmpty {
+                Text("手環沒有提供睡眠階段。上面是每分鐘的手腕動作量，不是醒著或睡著的判斷；動作次數是連續有動作的段數。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Consecutive minutes that are (or are not) moving, as time ranges inside the sleep.
+    private func runs(_ moving: Bool) -> [(Date, Date)] {
+        var out: [(Date, Date)] = []
+        var runStart: Int?
+        for (i, m) in (report.moving + [!moving]).enumerated() {
+            if m == moving {
+                if runStart == nil { runStart = i }
+            } else if let first = runStart {
+                let a = report.start.addingTimeInterval(60 * Double(first))
+                let b = min(episode.end, report.start.addingTimeInterval(60 * Double(i)))
+                if b > a { out.append((max(a, episode.start), b)) }
+                runStart = nil
+            }
+        }
+        return out
+    }
+}
+
 // MARK: - SpO2 and stress
 
-/// One row per sleep stage: the name in its own column on the left and that stage's bars on
-/// the right, so names and bars can never overlap. Every row shares the same time scale.
-struct SleepStageRows: View {
-    let episode: SleepEpisode
-    let stages: [SleepStage]
+/// One row per category (a sleep stage, or still / moving): the name in its own column on the
+/// left and its bars on the right, so names and bars can never overlap. Every row shares the
+/// same time scale.
+struct TimelineRows: View {
+    struct Row {
+        let label: String
+        let color: Color
+        let bars: [(Date, Date)]
+    }
+
+    let start: Date
+    let end: Date
+    let rows: [Row]
 
     private static let labelWidth: CGFloat = 64
     private static let barHeight: CGFloat = 16
@@ -288,29 +370,27 @@ struct SleepStageRows: View {
     }
 
     var body: some View {
-        let ticks = Self.ticks(from: episode.start, to: episode.end)
-        let kinds = SleepStage.Kind.displayOrder
+        let ticks = Self.ticks(from: start, to: end)
         VStack(spacing: 6) {
-            ForEach(kinds, id: \.self) { kind in
-                let bars = stages.enumerated()
-                    .filter { $0.element.kind == kind }
-                    .map { Bar(id: $0.offset, start: $0.element.start, end: $0.element.end) }
+            ForEach(rows.indices, id: \.self) { index in
+                let item = rows[index]
+                let bars = item.bars.enumerated().map { Bar(id: $0.offset, start: $0.element.0, end: $0.element.1) }
                 HStack(alignment: .top, spacing: 8) {
-                    Text(kind.label)
+                    Text(item.label)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .frame(width: Self.labelWidth, height: Self.barHeight, alignment: .leading)
-                    row(bars, color: kind.color, ticks: ticks)
+                    row(bars, color: item.color, ticks: ticks)
                 }
             }
             // Times in their own row: axis labels inside the charts could shift one row's plot.
             HStack(spacing: 8) {
                 Color.clear.frame(width: Self.labelWidth, height: 1)
                 GeometryReader { geo in
-                    let total = max(1, episode.end.timeIntervalSince(episode.start))
+                    let total = max(1, end.timeIntervalSince(start))
                     ForEach(ticks, id: \.self) { tick in
-                        let x = CGFloat(tick.timeIntervalSince(episode.start) / total) * geo.size.width
+                        let x = CGFloat(tick.timeIntervalSince(start) / total) * geo.size.width
                         Text(Fmt.time(tick))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -329,7 +409,7 @@ struct SleepStageRows: View {
                           yStart: .value("下", 0), yEnd: .value("上", 1))
                 .foregroundStyle(color)
         }
-        .chartXScale(domain: episode.start...episode.end)
+        .chartXScale(domain: start...end)
         .chartYScale(domain: 0...1)
         .chartYAxis(.hidden)
         .chartXAxis {

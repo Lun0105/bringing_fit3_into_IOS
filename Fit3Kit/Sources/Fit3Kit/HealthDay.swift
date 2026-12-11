@@ -48,6 +48,7 @@ public extension HealthRecord {
         case .heartRate(let v), .spo2(let v), .stress(let v): return v.date
         case .sleep(let e): return e.end
         case .sleepStage(let s): return s.end
+        case .sleepMovement(let m): return m.start.addingTimeInterval(60 * Double(m.movement.count))
         }
     }
 }
@@ -97,6 +98,8 @@ public struct SleepSummary: Equatable {
     public let awakenings: Int
     /// Night sleep (midpoint before 10:00 or from 20:00) versus a nap.
     public let isNight: Bool
+    /// Wrist movement, heart rate and SpO2 measured during the sleep, if any.
+    public var report: SleepNightReport? = nil
 }
 
 public enum HealthDaySummarizer {
@@ -111,6 +114,8 @@ public enum HealthDaySummarizer {
         var episodes: [SleepEpisode] = []   // stages alone (no episode record yet) are not shown
         var intervals: [StepInterval] = []
         var stages: [SleepStage] = []
+        var movements: [String: SleepMovement] = [:]
+        var allHR: [VitalSample] = [], allO2: [VitalSample] = []
 
         var bandSteps: [StepInterval] = [], importedSteps: [StepInterval] = []
         for record in records {
@@ -122,6 +127,12 @@ public enum HealthDaySummarizer {
             case .stress(let v) where inDay(v.date): stress.append(v)
             case .sleep(let e): episodes.append(e)
             case .sleepStage(let s): stages.append(s)
+            case .sleepMovement(let m): movements[m.sleepId] = m
+            default: break
+            }
+            switch record {
+            case .heartRate(let v): allHR.append(v)
+            case .spo2(let v): allO2.append(v)
             default: break
             }
         }
@@ -151,7 +162,12 @@ public enum HealthDaySummarizer {
         let sleeps = episodes
             .filter { inDay($0.end) }
             .sorted { $0.start < $1.start }
-            .map { SleepAnalysis.summarize($0, allStages: stages, calendar: calendar) }
+            .map { episode -> SleepSummary in
+                var s = SleepAnalysis.summarize(episode, allStages: stages, calendar: calendar)
+                s.report = SleepNightReport.make(episode: episode, movement: movements[episode.id],
+                                                 heartRates: allHR, spo2: allO2)
+                return s
+            }
 
         return DaySummary(day: start, steps: steps, distanceMeters: distance, kilocalories: kcal,
                           activeMinutes: min(1440, activeMillis / 60_000), hourlySteps: hourly,

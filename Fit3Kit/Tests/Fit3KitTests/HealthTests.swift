@@ -234,6 +234,34 @@ final class HealthRecordTests: XCTestCase {
                        [.spo2(VitalSample(date: end, value: 97))])
     }
 
+    func testSleepMovementFromRawSleepData() {
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        let sleepId = [UInt8](repeating: 0x31, count: 15) + [0]
+        func row(_ moving: UInt16, slots: UInt32 = 6) -> [UInt8] {
+            var r: [UInt8] = []
+            for v in [44000, moving, 44000, 35000, 900, 2300, 400] as [UInt16] { r += [UInt8(v & 0xff), UInt8(v >> 8)] }
+            r += LE.u32(slots)
+            for _ in 0..<slots { r += [1, 0xff, 0xff, 0xff] }   // empty heartbeat-interval slots
+            return r
+        }
+        func packet(_ blob: [UInt8]) -> [UInt8] {
+            vitalPacket(139, [[117] + [UInt8](repeating: 0x32, count: 16), [5] + healthTime(start),
+                              [151] + LE.u32(100_000), [153] + LE.u32(100_000), [83] + sleepId,
+                              [173] + LE.u32(UInt32(blob.count)) + blob])
+        }
+        let blob = row(0, slots: 5) + row(650) + row(26199) + row(65535)
+        XCTAssertEqual(HealthCodec.parseRecords(packet(blob)),
+                       [.sleepMovement(SleepMovement(sleepId: sleepId.hex, start: start, movement: [0, 650, 26199, 65535]))])
+        XCTAssertEqual(HealthRecord.sleepMovement(SleepMovement(sleepId: "ab", start: start, movement: [])).syncIdentifier,
+                       "fit3.move.ab")
+        XCTAssertTrue(HealthCodec.decodedDataTypes.contains(HealthCodec.dataSleepRaw))
+        XCTAssertEqual(HealthCodec.dataTypeName(139), "睡眠動作")
+
+        // A row cut short, or an implausible slot count, rejects the whole record.
+        XCTAssertTrue(HealthCodec.parseRecords(packet(Array(blob.dropLast()))).isEmpty)
+        XCTAssertTrue(HealthCodec.parseRecords(packet(row(650, slots: 61))).isEmpty)
+    }
+
     func testHeartRateWithMinuteBinBlobIsSkippedNotMisread() {
         let now = Date(timeIntervalSince1970: 1_790_000_000)
         let blob: [UInt8] = [36] + LE.u32(3) + [32, 200, 32]   // bytes inside the blob must be ignored

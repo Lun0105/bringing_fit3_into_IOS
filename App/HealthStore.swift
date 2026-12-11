@@ -216,6 +216,7 @@ final class HealthStore: ObservableObject {
         case .heartRate(let v), .spo2(let v), .stress(let v): anchor = v.date
         case .sleep(let e): anchor = e.start
         case .sleepStage(let s): anchor = s.start
+        case .sleepMovement(let m): anchor = m.start
         }
         return utcDay(anchor)
     }

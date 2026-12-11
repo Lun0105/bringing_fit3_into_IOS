@@ -111,6 +111,47 @@ final class HealthDayTests: XCTestCase {
         XCTAssertEqual(d.totalSleepMinutes, 450)
     }
 
+    func testNightReportFromMovementHeartRateAndSpO2() throws {
+        let id = "ee"
+        let ep = SleepEpisode(id: id, start: t(2, 0), end: t(2, 0, 10), score: nil)
+        // Minutes past the end of the sleep (the last two) are left out.
+        let values: [UInt16] = [0, 700, 3000, 65535, 700, 700, 700, 2000, 2001, 700, 9999, 9999]
+        let records: [HealthRecord] = [
+            .sleep(ep),
+            .sleepMovement(SleepMovement(sleepId: id, start: t(2, 0), movement: values)),
+            .heartRate(VitalSample(date: t(2, 0, 5), value: 55)),
+            .heartRate(VitalSample(date: t(2, 0, 9), value: 61)),
+            .heartRate(VitalSample(date: t(2, 1), value: 99)),          // after the sleep
+            .spo2(VitalSample(date: t(2, 0, 3), value: 96)),
+            .spo2(VitalSample(date: t(2, 0, 4), value: 88)),
+            .spo2(VitalSample(date: t(2, 0, 5), value: 89)),
+        ]
+        let s = HealthDaySummarizer.summary(of: records, day: t(2, 12), calendar: cal).sleeps[0]
+        let r = try XCTUnwrap(s.report)
+        XCTAssertEqual(r.moving, [false, false, true, true, false, false, false, false, true, false])
+        XCTAssertEqual(r.start, t(2, 0))
+        XCTAssertEqual(r.movementCount, 2)
+        XCTAssertEqual(r.stillMinutes, 7)
+        XCTAssertEqual(r.stillPercent, 70)
+        XCTAssertEqual(r.longestStillMinutes, 4)            // 2,000 is still: only above it moves
+        XCTAssertEqual(r.lowestHeartRate, 55)
+        XCTAssertEqual(r.averageHeartRate, 58)
+        XCTAssertEqual(r.lowestSpO2, 88)
+        XCTAssertEqual(r.spo2Below90, 2)
+        XCTAssertEqual(s.asleepMinutes, 10)                 // movement never changes sleep time
+
+        // Rows starting half a minute before the sleep: the first whole minute inside it is used.
+        let early = SleepMovement(sleepId: id, start: t(2, 0).addingTimeInterval(-30), movement: values)
+        let shifted = try XCTUnwrap(SleepNightReport.make(episode: ep, movement: early, heartRates: [], spo2: []))
+        XCTAssertEqual(shifted.start, t(2, 0).addingTimeInterval(30))
+        XCTAssertEqual(shifted.moving.count, 10)
+
+        // Movement of another night is ignored; without anything else there is no report.
+        let other = SleepMovement(sleepId: "zz", start: t(2, 0), movement: values)
+        XCTAssertNil(SleepNightReport.make(episode: ep, movement: other, heartRates: [], spo2: []))
+        XCTAssertNil(HealthDaySummarizer.summary(of: [.sleep(ep)], day: t(2, 12), calendar: cal).sleeps[0].report)
+    }
+
     func testIncompleteStagesCountWholeEpisode() {
         let id = "bb"
         let records: [HealthRecord] = [

@@ -38,6 +38,8 @@ public enum HealthCodec {
     public static let dataSleepStage = 17
     public static let dataStress = 19
     public static let dataSpO2 = 112
+    /// Per-minute wrist movement of one night ("sleep_raw_data" in a Samsung Health export).
+    public static let dataSleepRaw = 139
 
     /// The record data type of a SYNC_DATA message (byte 5), if it has one.
     public static func dataType(_ message: [UInt8]) -> Int? {
@@ -54,6 +56,7 @@ public enum HealthCodec {
         case dataSleepStage?: return "睡眠階段"
         case dataStress?: return "壓力"
         case dataSpO2?: return "血氧"
+        case dataSleepRaw?: return "睡眠動作"
         case let t?: return "類型 \(t)"
         case nil: return "未知類型"
         }
@@ -61,7 +64,7 @@ public enum HealthCodec {
 
     /// The data types this codec decodes.
     public static let decodedDataTypes: Set<Int> = [dataSteps, dataHeartRate, dataSleep, dataSleepStage,
-                                                    dataStress, dataSpO2]
+                                                    dataStress, dataSpO2, dataSleepRaw]
 
     /// Health timestamps are seconds since 1990-01-01T00:00:00Z.
     static let epoch1990: Int64 = 631_152_000
@@ -255,7 +258,7 @@ public enum HealthCodec {
         switch Int(message[5]) {
         case dataSteps:
             return (parseStepIntervals(message) ?? []).map(HealthRecord.steps)
-        case dataHeartRate, dataStress, dataSpO2, dataSleep:
+        case dataHeartRate, dataStress, dataSpO2, dataSleep, dataSleepRaw:
             return parseVitals(message) ?? []
         case dataSleepStage:
             return (parseSleepStages(message) ?? []).map(HealthRecord.sleepStage)
@@ -324,7 +327,7 @@ public enum HealthCodec {
     static func parseVitals(_ m: [UInt8]) -> [HealthRecord]? {
         guard m.count >= 12, m[0] == 0x82, m[2] == 0xE0 else { return nil }
         let type = Int(m[5])
-        guard [dataHeartRate, dataSleep, dataStress, dataSpO2].contains(type) else { return nil }
+        guard [dataHeartRate, dataSleep, dataStress, dataSpO2, dataSleepRaw].contains(type) else { return nil }
         var offset = 6
         var out: [HealthRecord] = []
         for _ in 0..<100_000 {
@@ -358,6 +361,8 @@ public enum HealthCodec {
             case 175: return -1
             default: return 0
             }
+        case dataSleepRaw:
+            switch id { case 83, 117: return 16; case 173: return -1; default: return 0 }
         case dataSleep:
             switch id {
             case 28...37: return 2
@@ -395,6 +400,7 @@ public enum HealthCodec {
     }
 
     static func vitalRecords(type: Int, _ f: [Int: [UInt8]]) -> [HealthRecord] {
+        if type == dataSleepRaw { return parseSleepMovement(f).map { [.sleepMovement($0)] } ?? [] }
         // An overnight SpO2 record carries its per-minute readings in field 175; use them
         // instead of the one summary value when they all look right.
         if type == dataSpO2, let blob = f[175], let minutes = parseSpO2Minutes(blob), !minutes.isEmpty {
@@ -421,6 +427,32 @@ public enum HealthCodec {
             out.append(VitalSample(date: end, value: value))
         }
         return out
+    }
+
+    /// Type 139: field 83 is the id of the sleep it belongs to (field 117 of that sleep record),
+    /// field 5 the start of the sleep, field 173 one row per minute from that start: 7 UInt16
+    /// accelerometer statistics, then a UInt32 count N and N × 4 bytes of heartbeat-interval
+    /// slots (always empty on the Fit3). Verified against six nights of a Samsung Health export,
+    /// whose `sleep_raw_data` has the same rows as JSON ("acc", "rri_info"). Only the second
+    /// statistic is kept: it is small (about 600–1,000) while the wrist is still and jumps to
+    /// thousands or tens of thousands when it moves. Rows run on past the end of the sleep.
+    static func parseSleepMovement(_ f: [Int: [UInt8]]) -> SleepMovement? {
+        guard let id = f[83], id.count == 16, let startRaw = f[5].flatMap({ LE.readU32($0, 0) }),
+              let blob = f[173], !blob.isEmpty else { return nil }
+        let start = healthDate(startRaw)
+        guard start.timeIntervalSince1970 >= 946_684_800 else { return nil }
+        var movement: [UInt16] = []
+        var offset = 0
+        while offset < blob.count {
+            guard offset + 18 <= blob.count, let value = LE.readU16(blob, offset + 2),
+                  let slots = LE.readU32(blob, offset + 14), slots <= 60 else { return nil }
+            let next = offset + 18 + Int(slots) * 4
+            guard next <= blob.count else { return nil }
+            movement.append(UInt16(value))
+            offset = next
+        }
+        guard movement.count <= 36 * 60 else { return nil }
+        return SleepMovement(sleepId: id.hex, start: start, movement: movement)
     }
 
     static func vitalRecord(type: Int, _ f: [Int: [UInt8]]) -> HealthRecord? {
@@ -522,6 +554,21 @@ public struct SleepStage: Equatable, Codable, Sendable {
     public let kind: Kind
 }
 
+/// How much the wrist moved in each minute of one night, from its start.
+public struct SleepMovement: Equatable, Codable, Sendable {
+    /// The `SleepEpisode.id` of the night.
+    public let sleepId: String
+    public let start: Date
+    /// One value per minute; 65535 means more than the band can count.
+    public let movement: [UInt16]
+
+    public init(sleepId: String, start: Date, movement: [UInt16]) {
+        self.sleepId = sleepId
+        self.start = start
+        self.movement = movement
+    }
+}
+
 public enum HealthRecord: Equatable, Codable, Sendable {
     case steps(StepInterval)
     case heartRate(VitalSample)
@@ -529,6 +576,7 @@ public enum HealthRecord: Equatable, Codable, Sendable {
     case stress(VitalSample)
     case sleep(SleepEpisode)
     case sleepStage(SleepStage)
+    case sleepMovement(SleepMovement)
 
     /// Stable identity used to de-duplicate re-sent records (also used as the HealthKit sync id).
     public var syncIdentifier: String {
@@ -542,6 +590,7 @@ public enum HealthRecord: Equatable, Codable, Sendable {
         case .stress(let v): return "fit3.stress.\(t(v.date))"
         case .sleep(let e): return "fit3.sleep.\(e.id)"
         case .sleepStage(let s): return "fit3.stage.\(s.sleepId).\(t(s.start)).\(t(s.end))"
+        case .sleepMovement(let m): return "fit3.move.\(m.sleepId)"
         }
     }
 }
