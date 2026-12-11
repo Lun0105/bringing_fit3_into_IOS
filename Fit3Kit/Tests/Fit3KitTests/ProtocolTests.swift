@@ -191,7 +191,19 @@ final class AlertTests: XCTestCase {
         XCTAssertTrue(NotificationCodec.parseAck([0x40, 1, 42, 0, 0, 0, 11, 1])! == (42, true))
         XCTAssertNil(NotificationCodec.parseAck([0x40, 1, 42]))
         XCTAssertEqual(NotificationCodec.deleteFromMobile(sequence: 7), [0x01, 0x01, 7, 0, 0, 0])
+        XCTAssertEqual(NotificationCodec.clearAllFromMobile, [0x08])
         XCTAssertTrue(NotificationCodec.isIconCapability([0x4d, 2, 5, 3, 6, 2, 52, 112]))
+    }
+
+    func testNotificationDeletedOrClearedOnBand() {
+        XCTAssertEqual(NotificationCodec.parseBandCommand([0x02, 0x01, 7, 0, 0, 0]), .deleted(sequence: 7))
+        // Variable format: the count after the header is not read as a parameter.
+        XCTAssertEqual(NotificationCodec.parseBandCommand([0x82, 0x01, 0x01, 0x2c, 1, 0, 0]), .deleted(sequence: 300))
+        XCTAssertEqual(NotificationCodec.parseBandCommand([0x09]), .clearedAll)
+        XCTAssertNil(NotificationCodec.parseBandCommand([0x02, 0x01, 0, 0, 0, 0]))     // no positive sequence
+        XCTAssertNil(NotificationCodec.parseBandCommand([0x49]))                       // a response, not a request
+        XCTAssertNil(NotificationCodec.parseBandCommand([0x03, 0x01, 7, 0, 0, 0]))     // icon request
+        XCTAssertNil(NotificationCodec.parseBandCommand([0x40, 1, 7, 0, 0, 0, 11, 1])) // acknowledgement
     }
 
     func testCallPackets() {

@@ -62,6 +62,35 @@ public enum NotificationCodec {
 
     public static let clearAllFromMobile: [UInt8] = [0x08]
 
+    /// What the band did with notifications on its side.
+    public enum BandCommand: Equatable {
+        /// Message 2: one notification deleted on the band (the sequence it was sent with).
+        case deleted(sequence: Int32)
+        /// Message 9: every notification cleared on the band.
+        case clearedAll
+    }
+
+    /// Parses band requests 2 and 9 (as in Fit3-App's `parseBandCommand`): the sequence is the
+    /// first int parameter with id 1 and a positive value.
+    public static func parseBandCommand(_ message: [UInt8]) -> BandCommand? {
+        guard let h = SAHeader(message), h.type == SAHeader.request else { return nil }
+        switch h.id {
+        case 2:
+            // A variable-format message has a parameter count after the header.
+            let first = h.format == SAHeader.variable ? 2 : 1
+            var i = first
+            while i + 5 <= message.count {
+                if message[i] == 1, let value = LE.readI32(message, i + 1), value > 0 { return .deleted(sequence: value) }
+                i += 1
+            }
+            return nil
+        case 9:
+            return .clearedAll
+        default:
+            return nil
+        }
+    }
+
     public static func isIconCapability(_ message: [UInt8]) -> Bool {
         guard let h = SAHeader(message) else { return false }
         return h.id == 13 && message.count >= 2

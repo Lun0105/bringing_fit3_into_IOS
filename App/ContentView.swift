@@ -74,6 +74,8 @@ struct BandView: View {
                 Section("測試") {
                     Button("傳送測試通知") { band.sendTestNotification() }
                         .disabled(band.phase != .ready)
+                    Button("清除手環上的所有通知") { band.clearNotifications(appName: nil) }
+                        .disabled(band.phase != .ready)
                     Button("測試來電（響 10 秒）") { band.sendTestCall() }
                         .disabled(band.phase != .ready)
                     Button("同步時間與電量") {
@@ -236,6 +238,16 @@ struct ShortcutsHelpView: View {
                 Text("1. 「捷徑」App › 「自動化」› 新增自動化，觸發條件選「訊息」，選「立即執行」。")
                 Text("2. 加入動作「傳送到 Galaxy Fit3」。「標題」從「捷徑輸入」選寄件人，「內容」選訊息內容，「來源 App」選「訊息」。")
                 Text("郵件同樣步驟，觸發條件選「郵件」，「來源 App」選「郵件」。")
+            }
+            Section {
+                Text("1. 「捷徑」App › 「自動化」› 「＋」，觸發條件選「App」，App 選 LINE，勾「已打開」，選「立即執行」。")
+                Text("2. 加入動作「清除手環上的通知」，「App 名稱」填 LINE（和轉送時用的名稱相同）。")
+                Text("打開 LINE 時，手環上 LINE 的通知就會刪掉；其他 App 的通知不受影響。App 名稱留空會清除手環上的所有通知。")
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("在手機讀過後，清除手環上的通知")
+            } footer: {
+                Text("iOS 不會告訴其他 App 通知何時被讀取，所以用「打開 App」當作讀過。只在通知中心滑掉、沒有打開 App 時不會清除；在手環上刪除也不會影響 iPhone 的通知。")
             }
             Section("鬧鐘：讓手環震動") {
                 Text("1. 「捷徑」App › 「自動化」› 「＋」，觸發條件選「鬧鐘」›「響起時」（可以選任何鬧鐘或指定一個），選「立即執行」。")

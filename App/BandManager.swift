@@ -274,6 +274,62 @@ final class BandManager: NSObject, ObservableObject {
         }
     }
 
+    // MARK: Removing notifications from the band
+
+    /// Notifications on the band: (sequence, app name in lower case), oldest first. Kept across
+    /// launches so that a notification sent before a restart can still be removed.
+    private var sentNotifications: [(sequence: Int32, app: String)] {
+        get {
+            (defaults.array(forKey: "notify.sent") as? [[String: Any]] ?? []).compactMap { item in
+                guard let s = item["s"] as? Int, let a = item["a"] as? String else { return nil }
+                return (Int32(truncatingIfNeeded: s), a)
+            }
+        }
+        set {
+            defaults.set(newValue.suffix(200).map { ["s": Int($0.sequence), "a": $0.app] as [String: Any] }, forKey: "notify.sent")
+        }
+    }
+
+    /// Removes this app's notifications from the band (all notifications when `appName` is nil).
+    /// The band is not waited for: old notifications are not worth queueing.
+    @discardableResult
+    func clearNotifications(appName: String?) -> String {
+        let result = removeNotifications(appName: appName)
+        lastResult = result
+        return result
+    }
+
+    private func removeNotifications(appName: String?) -> String {
+        guard isReady else { return "手環未連線，沒有清除" }
+        guard let name = NotificationIconStore.clean(appName) else {
+            send(service: SapService.notifications, NotificationCodec.clearAllFromMobile)
+            sentNotifications = []
+            let result = "已清除手環上的所有通知"
+            log.add(result)
+            return result
+        }
+        let key = name.lowercased()
+        let matching = sentNotifications.filter { $0.app == key }
+        for item in matching {
+            send(service: SapService.notifications, NotificationCodec.deleteFromMobile(sequence: item.sequence))
+        }
+        sentNotifications.removeAll { $0.app == key }
+        let result = matching.isEmpty ? "手環上沒有 \(name) 的通知" : "已清除手環上 \(name) 的 \(matching.count) 則通知"
+        log.add(result)
+        return result
+    }
+
+    private func handleBandNotificationCommand(_ command: NotificationCodec.BandCommand) {
+        switch command {
+        case .deleted(let sequence):
+            sentNotifications.removeAll { $0.sequence == sequence }
+            log.add("手環上刪除了一則通知（#\(sequence)）")
+        case .clearedAll:
+            sentNotifications = []
+            log.add("手環上清除了所有通知")
+        }
+    }
+
     /// Rings the band for 10 seconds, then turns it into a missed call.
     func sendTestCall() {
         guard sapReady else { lastResult = "手環尚未連線"; return }
@@ -629,6 +685,7 @@ final class BandManager: NSObject, ObservableObject {
             packageName: identity.packageName, when: n.created, appId: identity.appId, category: n.app.category,
             iconUrl: iconURL, iconBinary: inlineIcon, iconNewlyAdded: iconIsNew)
         send(service: SapService.notifications, packet)
+        sentNotifications.append((sequence, identity.name.lowercased()))
         let label = "\(identity.name)：\(n.title == identity.name ? n.body : n.title)"
         var done = false
         ackHandlers[sequence] = { [weak self] ack in
@@ -842,6 +899,8 @@ final class BandManager: NSObject, ObservableObject {
                 markNotificationsReady("手環回覆通知能力")
             } else if let ack = NotificationCodec.parseAck(message) {
                 ackHandlers.removeValue(forKey: ack.sequence)?(ack.accepted ? .accepted : .rejected)
+            } else if let command = NotificationCodec.parseBandCommand(message) {
+                handleBandNotificationCommand(command)
             } else if let request = NotificationIconCodec.parseRequest(message) {
                 answerIconRequest(url: request.url, size: request.size)
             }

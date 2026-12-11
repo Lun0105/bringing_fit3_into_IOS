@@ -102,11 +102,37 @@ struct StopBandRingingIntent: AppIntent {
     }
 }
 
+/// Shortcuts action "清除手環上的通知", e.g. from a "When LINE is opened" automation: reading the
+/// messages on the iPhone removes them (and their unread mark) from the band. iOS does not tell
+/// other apps when a notification is read, so opening the app is the signal.
+struct ClearBandNotificationsIntent: AppIntent {
+    static var title: LocalizedStringResource = "清除手環上的通知"
+    static var description = IntentDescription("刪除手環上某個 App 的通知；App 名稱留空就清除全部。")
+    static var openAppWhenRun = false
+
+    @Parameter(title: "App 名稱",
+               description: "和「傳送到 Galaxy Fit3」用的名稱相同，例如 LINE。留空就清除手環上的所有通知。")
+    var appName: String?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("清除手環上 \(\.$appName) 的通知")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        .result(value: BandManager.shared.clearNotifications(appName: appName))
+    }
+}
+
 struct Fit3LinkShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: SendToBandIntent(),
                     phrases: ["用 \(.applicationName) 傳送到手環"],
                     shortTitle: "傳送到手環",
                     systemImageName: "applewatch.radiowaves.left.and.right")
+        AppShortcut(intent: ClearBandNotificationsIntent(),
+                    phrases: ["用 \(.applicationName) 清除手環通知"],
+                    shortTitle: "清除手環通知",
+                    systemImageName: "bell.slash")
     }
 }
