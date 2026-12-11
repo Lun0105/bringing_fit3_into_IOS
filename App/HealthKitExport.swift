@@ -7,7 +7,8 @@ import Combine
 import Fit3Kit
 
 /// Writes the health data to Apple Health: steps, walking + running distance, active energy,
-/// heart rate, blood oxygen and sleep. Stress, the sleep score and the app's own estimates
+/// heart rate, blood oxygen, sleep and the band's exercises (as workouts). Stress, the sleep score,
+/// the night report and the app's own estimates
 /// (resting heart rate, heart rate zones) have no matching type there and are not written.
 ///
 /// Days are written as the app shows them: local days, with imported steps already left out
@@ -42,6 +43,7 @@ final class HealthKitExport: ObservableObject {
     static let types: [HKSampleType] = [
         HKQuantityType(.stepCount), HKQuantityType(.distanceWalkingRunning), HKQuantityType(.activeEnergyBurned),
         HKQuantityType(.heartRate), HKQuantityType(.oxygenSaturation), HKCategoryType(.sleepAnalysis),
+        HKObjectType.workoutType(),
     ]
 
     private static var fileURL: URL {
@@ -80,7 +82,16 @@ final class HealthKitExport: ObservableObject {
 
     /// Call once at launch.
     func start() {
-        if enabled { scheduleRun(after: 3) }
+        guard enabled else { return }
+        // A type added in a later version (workouts) is asked for once; the others are not asked again.
+        if Self.types.contains(where: { store.authorizationStatus(for: $0) == .notDetermined }) {
+            Task { @MainActor in
+                try? await store.requestAuthorization(toShare: Set(Self.types), read: [])
+                scheduleRun(after: 3)
+            }
+        } else {
+            scheduleRun(after: 3)
+        }
     }
 
     // MARK: Switching on and off
@@ -234,12 +245,15 @@ final class HealthKitExport: ObservableObject {
 
     /// Changes whenever what would be written for the day changes.
     static func fingerprint(_ s: DaySummary, permissions: String) -> String {
-        let hasData = s.steps > 0 || !s.heartRates.isEmpty || !s.spo2.isEmpty || !s.sleeps.isEmpty
+        let hasData = s.steps > 0 || !s.heartRates.isEmpty || !s.spo2.isEmpty || !s.sleeps.isEmpty || !s.exercises.isEmpty
         let sleeps = s.sleeps.map { "\($0.episode.id):\($0.stages.count):\($0.stagesComplete)" }.joined(separator: ",")
-        return [hasData ? "v1" : "empty", permissions, "\(s.steps)", "\(s.stepIntervals.count)",
-                "\(Int(s.distanceMeters))", "\(Int(s.kilocalories))", "\(s.heartRates.count)",
-                "\(Int(s.heartRates.last?.date.timeIntervalSince1970 ?? 0))", "\(s.spo2.count)",
-                "\(Int(s.spo2.last?.date.timeIntervalSince1970 ?? 0))", sleeps].joined(separator: "|")
+        var parts = [hasData ? "v1" : "empty", permissions, "\(s.steps)", "\(s.stepIntervals.count)",
+                     "\(Int(s.distanceMeters))", "\(Int(s.kilocalories))", "\(s.heartRates.count)",
+                     "\(Int(s.heartRates.last?.date.timeIntervalSince1970 ?? 0))", "\(s.spo2.count)",
+                     "\(Int(s.spo2.last?.date.timeIntervalSince1970 ?? 0))", sleeps]
+        // Only days with exercises change, so the other days are not written again.
+        if !s.exercises.isEmpty { parts.append("ex:" + s.exercises.map(\.id).joined(separator: ",")) }
+        return parts.joined(separator: "|")
     }
 
     // MARK: Samples
@@ -301,6 +315,23 @@ final class HealthKitExport: ObservableObject {
                 } else {
                     sleep(.asleepUnspecified, e.start, e.end, "fit3.sleep.\(e.id)")
                 }
+            }
+        }
+
+        if allowed.contains(HKObjectType.workoutType().identifier) {
+            for e in s.exercises where e.end > e.start {
+                let activity: HKWorkoutActivityType
+                switch e.type {
+                case Exercise.walking: activity = .walking
+                case Exercise.running: activity = .running
+                default: activity = .other
+                }
+                let energy = e.kilocalories.map { HKQuantity(unit: .kilocalorie(), doubleValue: $0) }
+                let distance = e.distanceMeters.map { HKQuantity(unit: .meter(), doubleValue: $0) }
+                out.append(HKWorkout(activityType: activity, start: e.start, end: e.end,
+                                     duration: TimeInterval(e.activeSeconds), totalEnergyBurned: energy,
+                                     totalDistance: distance, device: device,
+                                     metadata: metadata(HealthRecord.exercise(e).syncIdentifier)))
             }
         }
         return out

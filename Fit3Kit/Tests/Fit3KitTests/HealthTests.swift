@@ -262,6 +262,42 @@ final class HealthRecordTests: XCTestCase {
         XCTAssertTrue(HealthCodec.parseRecords(packet(row(650, slots: 61))).isEmpty)
     }
 
+    func testExerciseRecord() {
+        let start = Date(timeIntervalSince1970: 1_790_000_000), end = start + 600
+        let id = [UInt8](repeating: 0x41, count: 16)
+        func f(_ v: Float) -> [UInt8] { LE.u32(v.bitPattern) }
+        func packet(start s: Date = start, end e: Date = end, countType: UInt32 = 30001, extra: [[UInt8]] = []) -> [UInt8] {
+            vitalPacket(128, [[117] + id, [5] + healthTime(e), [1] + healthTime(s), [2] + healthTime(e),
+                              [151] + LE.u32(100_000), [153] + LE.u32(100_000), [3] + LE.u32(28_800_000),
+                              [17] + f(50), [18] + LE.u32(590_000), [19] + f(965), [20] + LE.u32(1002),
+                              [22] + LE.u32(1094), [23] + LE.u32(countType), [26] + f(2.25), [27] + f(1.5),
+                              [34] + f(130), [35] + f(110), [36] + f(150), [37] + f(90), [38] + f(120)]
+                        + extra + [[67] + LE.u32(0),
+                                   [0x2e] + LE.u32(3) + [1, 2, 3]])   // blobs after field 67 are not read
+        }
+        let expected = Exercise(id: id.hex, type: Exercise.running, start: start, end: end, activeSeconds: 590,
+                                kilocalories: 50, distanceMeters: 965, steps: 1094, meanSpeed: 1.5, maxSpeed: 2.25,
+                                meanCadence: 110, maxCadence: 130, meanHeartRate: 120, minHeartRate: 90, maxHeartRate: 150)
+        XCTAssertEqual(HealthCodec.parseRecords(packet()), [.exercise(expected)])
+        XCTAssertEqual(HealthRecord.exercise(expected).syncIdentifier, "fit3.exercise.\(id.hex)")
+        XCTAssertTrue(HealthCodec.decodedDataTypes.contains(HealthCodec.dataExercise))
+        XCTAssertEqual(HealthCodec.dataTypeName(128), "運動")
+
+        // The count is steps only when its type says so; a zero value means "not measured".
+        guard case .exercise(let other)? = HealthCodec.parseRecords(packet(countType: 0, extra: [[17] + f(0)])).first else {
+            return XCTFail("not parsed")
+        }
+        XCTAssertNil(other.steps)
+        XCTAssertNil(other.kilocalories)
+
+        // An end before the start, an unknown field or a record cut short rejects it.
+        XCTAssertTrue(HealthCodec.parseRecords(packet(start: end, end: start)).isEmpty)
+        XCTAssertTrue(HealthCodec.parseRecords(packet(extra: [[99] + LE.u32(1)])).isEmpty)
+        var cut = packet()
+        cut.removeLast(30)
+        XCTAssertTrue(HealthCodec.parseRecords(cut).isEmpty)
+    }
+
     func testHeartRateWithMinuteBinBlobIsSkippedNotMisread() {
         let now = Date(timeIntervalSince1970: 1_790_000_000)
         let blob: [UInt8] = [36] + LE.u32(3) + [32, 200, 32]   // bytes inside the blob must be ignored

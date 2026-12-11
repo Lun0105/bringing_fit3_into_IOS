@@ -40,6 +40,8 @@ public enum HealthCodec {
     public static let dataSpO2 = 112
     /// Per-minute wrist movement of one night ("sleep_raw_data" in a Samsung Health export).
     public static let dataSleepRaw = 139
+    /// An exercise the band recorded (detected by itself or started on the band).
+    public static let dataExercise = 128
 
     /// The record data type of a SYNC_DATA message (byte 5), if it has one.
     public static func dataType(_ message: [UInt8]) -> Int? {
@@ -57,6 +59,7 @@ public enum HealthCodec {
         case dataStress?: return "壓力"
         case dataSpO2?: return "血氧"
         case dataSleepRaw?: return "睡眠動作"
+        case dataExercise?: return "運動"
         case let t?: return "類型 \(t)"
         case nil: return "未知類型"
         }
@@ -64,7 +67,7 @@ public enum HealthCodec {
 
     /// The data types this codec decodes.
     public static let decodedDataTypes: Set<Int> = [dataSteps, dataHeartRate, dataSleep, dataSleepStage,
-                                                    dataStress, dataSpO2, dataSleepRaw]
+                                                    dataStress, dataSpO2, dataSleepRaw, dataExercise]
 
     /// Health timestamps are seconds since 1990-01-01T00:00:00Z.
     static let epoch1990: Int64 = 631_152_000
@@ -262,6 +265,8 @@ public enum HealthCodec {
             return parseVitals(message) ?? []
         case dataSleepStage:
             return (parseSleepStages(message) ?? []).map(HealthRecord.sleepStage)
+        case dataExercise:
+            return (parseExercises(message) ?? []).map(HealthRecord.exercise)
         default:
             return []
         }
@@ -455,6 +460,69 @@ public enum HealthCodec {
         return SleepMovement(sleepId: id.hex, start: start, movement: movement)
     }
 
+    /// Type 128: one record per exercise. The summary fields come first, in a fixed order, each
+    /// 4 bytes (117, the id, is 16) and ending with field 67; per-10-second rows, location and
+    /// weather follow in blobs that are not read. The fields match the `exercise` table of a
+    /// Samsung Health export: 17 calories, 18 active time (ms), 19 distance (m), 20 exercise type,
+    /// 22 count (steps when 23 is 30001), 26/27 max/mean speed (m/s), 34/35 max/mean cadence,
+    /// 36/37/38 max/min/mean heart rate. Checked on six real exercises (identical field order;
+    /// field 18 within 64 s of end − start; min ≤ mean ≤ max heart rate).
+    static func parseExercises(_ m: [UInt8]) -> [Exercise]? {
+        guard m.count >= 12, m[0] == 0x82, m[2] == 0xE0, Int(m[5]) == dataExercise else { return nil }
+        var offset = 6
+        var out: [Exercise] = []
+        for _ in 0..<1_000 {
+            guard offset + 5 <= m.count else { return nil }
+            let more = m[offset]; offset += 1
+            guard more <= 1, let rawLength = LE.readI32(m, offset) else { return nil }
+            offset += 4
+            let length = Int(rawLength)
+            guard length > 0, length <= 1_000_000, offset + length <= m.count else { return nil }
+            let end = offset + length
+            var fields: [Int: [UInt8]] = [:]
+            var i = offset
+            while true {
+                guard i < end else { return nil }
+                let id = Int(m[i]); i += 1
+                let known: Set<Int> = [1, 2, 3, 5, 151, 153]
+                guard id == 117 || known.contains(id) || (17...67).contains(id) else { return nil }
+                let width = id == 117 ? 16 : 4
+                guard i + width <= end else { return nil }
+                fields[id] = Array(m[i..<(i + width)])
+                i += width
+                if id == 67 { break }
+            }
+            guard let exercise = exercise(fields) else { return nil }
+            out.append(exercise)
+            offset = end
+            if more == 0 { return out }
+        }
+        return nil
+    }
+
+    static func exercise(_ f: [Int: [UInt8]]) -> Exercise? {
+        guard let id = f[117], let s = f[1].flatMap({ LE.readU32($0, 0) }),
+              let e = f[2].flatMap({ LE.readU32($0, 0) }), e > s, e - s <= 24 * 3600 else { return nil }
+        let start = healthDate(s), end = healthDate(e)
+        guard start.timeIntervalSince1970 >= 946_684_800 else { return nil }
+        func int(_ k: Int) -> Int? { f[k].flatMap { LE.readI32($0, 0) }.map(Int.init) }
+        func float(_ k: Int, _ range: ClosedRange<Double>) -> Double? {
+            guard let raw = f[k].flatMap({ LE.readU32($0, 0) }) else { return nil }
+            let v = Double(Float(bitPattern: raw))
+            return v.isFinite && v > 0 && range.contains(v) ? v : nil
+        }
+        func heart(_ k: Int) -> Int? { float(k, 25...250).map { Int($0.rounded()) } }
+        let duration = int(18).flatMap { (1...86_400_000).contains($0) ? $0 / 1000 : nil }
+        let steps = int(23) == 30001 ? int(22).flatMap { (1...200_000).contains($0) ? $0 : nil } : nil
+        return Exercise(id: id.hex, type: int(20) ?? 0, start: start, end: end,
+                        activeSeconds: duration ?? Int(end.timeIntervalSince(start)),
+                        kilocalories: float(17, 0...10_000), distanceMeters: float(19, 0...500_000),
+                        steps: steps, meanSpeed: float(27, 0...30), maxSpeed: float(26, 0...30),
+                        meanCadence: float(35, 0...300).map { Int($0.rounded()) },
+                        maxCadence: float(34, 0...300).map { Int($0.rounded()) },
+                        meanHeartRate: heart(38), minHeartRate: heart(37), maxHeartRate: heart(36))
+    }
+
     static func vitalRecord(type: Int, _ f: [Int: [UInt8]]) -> HealthRecord? {
         let start = f[1].flatMap { LE.readU32($0, 0) }.map(healthDate)
         let end = f[2].flatMap { LE.readU32($0, 0) }.map(healthDate)
@@ -554,6 +622,41 @@ public struct SleepStage: Equatable, Codable, Sendable {
     public let kind: Kind
 }
 
+/// An exercise the band recorded. Values the band left at 0 are nil.
+public struct Exercise: Equatable, Codable, Sendable {
+    /// Samsung Health exercise type: 0 custom / other, 1001 walking, 1002 running, …
+    public static let walking = 1001
+    public static let running = 1002
+
+    public let id: String
+    public let type: Int
+    public let start: Date
+    public let end: Date
+    public let activeSeconds: Int
+    public let kilocalories: Double?
+    public let distanceMeters: Double?
+    public let steps: Int?
+    /// m/s
+    public let meanSpeed: Double?
+    public let maxSpeed: Double?
+    /// Steps per minute.
+    public let meanCadence: Int?
+    public let maxCadence: Int?
+    public let meanHeartRate: Int?
+    public let minHeartRate: Int?
+    public let maxHeartRate: Int?
+
+    public init(id: String, type: Int, start: Date, end: Date, activeSeconds: Int, kilocalories: Double?,
+                distanceMeters: Double?, steps: Int?, meanSpeed: Double?, maxSpeed: Double?,
+                meanCadence: Int?, maxCadence: Int?, meanHeartRate: Int?, minHeartRate: Int?, maxHeartRate: Int?) {
+        self.id = id; self.type = type; self.start = start; self.end = end; self.activeSeconds = activeSeconds
+        self.kilocalories = kilocalories; self.distanceMeters = distanceMeters; self.steps = steps
+        self.meanSpeed = meanSpeed; self.maxSpeed = maxSpeed; self.meanCadence = meanCadence
+        self.maxCadence = maxCadence; self.meanHeartRate = meanHeartRate; self.minHeartRate = minHeartRate
+        self.maxHeartRate = maxHeartRate
+    }
+}
+
 /// How much the wrist moved in each minute of one night, from its start.
 public struct SleepMovement: Equatable, Codable, Sendable {
     /// The `SleepEpisode.id` of the night.
@@ -577,6 +680,7 @@ public enum HealthRecord: Equatable, Codable, Sendable {
     case sleep(SleepEpisode)
     case sleepStage(SleepStage)
     case sleepMovement(SleepMovement)
+    case exercise(Exercise)
 
     /// Stable identity used to de-duplicate re-sent records (also used as the HealthKit sync id).
     public var syncIdentifier: String {
@@ -591,6 +695,7 @@ public enum HealthRecord: Equatable, Codable, Sendable {
         case .sleep(let e): return "fit3.sleep.\(e.id)"
         case .sleepStage(let s): return "fit3.stage.\(s.sleepId).\(t(s.start)).\(t(s.end))"
         case .sleepMovement(let m): return "fit3.move.\(m.sleepId)"
+        case .exercise(let e): return "fit3.exercise.\(e.id)"
         }
     }
 }

@@ -29,7 +29,7 @@ struct HeartRateDetailView: View {
                     }
                 } else {
                     statsCard(samples, resting: RestingHeartRate.estimate(for: summary))
-                    chartCard(samples)
+                    chartCard(samples, exercises: summary.exercises)
                     zonesCard(samples)
                 }
             }
@@ -59,7 +59,7 @@ struct HeartRateDetailView: View {
         }
     }
 
-    private func chartCard(_ samples: [VitalSample]) -> some View {
+    private func chartCard(_ samples: [VitalSample], exercises: [Exercise]) -> some View {
         let calendar = Calendar.current
         let end = calendar.date(byAdding: .day, value: 1, to: day) ?? day
         let values = samples.map(\.value)
@@ -70,6 +70,11 @@ struct HeartRateDetailView: View {
         }
         return Card(title: "全天心率") {
             Chart {
+                ForEach(exercises.filter { $0.end > day && $0.start < end }, id: \.id) { e in
+                    RectangleMark(xStart: .value("開始", max(e.start, day)), xEnd: .value("結束", min(e.end, end)),
+                                  yStart: .value("心率", low), yEnd: .value("心率", high))
+                        .foregroundStyle(Palette.heart.opacity(0.12))
+                }
                 ForEach(samples, id: \.date) { s in
                     LineMark(x: .value("時間", s.date), y: .value("心率", s.value))
                         .foregroundStyle(Palette.heart)
@@ -107,7 +112,9 @@ struct HeartRateDetailView: View {
             .chartXSelection(value: $selected)
             .frame(height: 200)
             .accessibilityLabel("全天心率變化")
-            Text("點住圖表可以看單一筆數值。").font(.caption).foregroundStyle(.secondary)
+            Text(exercises.isEmpty ? "點住圖表可以看單一筆數值。"
+                                   : "點住圖表可以看單一筆數值。淡紅色區塊是手環記錄的運動時段。")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -203,8 +210,11 @@ struct SleepDetailView: View {
                         }
                         Text("睡眠算在醒來的那一天；重疊的睡眠只算一次。").font(.caption).foregroundStyle(.secondary)
                     }
+                    let main = summary.sleeps.filter(\.isNight).max { $0.asleepMinutes < $1.asleepMinutes }
+                    let baseline = main == nil ? nil : health.nightHeartRateBaseline(before: day)
                     ForEach(summary.sleeps, id: \.episode.id) { sleep in
-                        SleepEpisodeCard(sleep: sleep)
+                        SleepEpisodeCard(sleep: sleep,
+                                         heartRateBaseline: sleep.episode.id == main?.episode.id ? baseline : nil)
                     }
                 }
             }
@@ -218,6 +228,8 @@ struct SleepDetailView: View {
 
 struct SleepEpisodeCard: View {
     let sleep: SleepSummary
+    /// The usual night heart rate (only for the main night sleep).
+    var heartRateBaseline: Int? = nil
 
     private struct Segment: Identifiable {
         let index: Int
@@ -267,7 +279,8 @@ struct SleepEpisodeCard: View {
                     .foregroundStyle(.secondary)
             }
             if let report = sleep.report {
-                SleepNightReportView(episode: sleep.episode, report: report, showsMovementNote: sleep.stages.isEmpty)
+                SleepNightReportView(episode: sleep.episode, report: report, showsMovementNote: sleep.stages.isEmpty,
+                                     heartRateBaseline: heartRateBaseline)
             }
         }
     }
@@ -285,6 +298,7 @@ struct SleepNightReportView: View {
     let report: SleepNightReport
     /// Explain that the movement chart is not a stage chart (only when no stages are shown).
     let showsMovementNote: Bool
+    var heartRateBaseline: Int? = nil
 
     private static let stillColor = Color.gray.opacity(0.45)
     private static let movingColor = Palette.steps
@@ -318,6 +332,13 @@ struct SleepNightReportView: View {
                     }
                 }
             }
+            if let baseline = heartRateBaseline, let average = report.averageHeartRate,
+               report.heartRateReadings >= NightHeartRateBaseline.minimumReadings {
+                NightHeartRateComparison(average: average, baseline: baseline)
+            }
+            if let drops = report.spo2Drops {
+                SpO2DropsView(report: report, drops: drops)
+            }
             if showsMovementNote && !report.moving.isEmpty {
                 Text("手環沒有提供睡眠階段。上面是每分鐘的手腕動作量，不是醒著或睡著的判斷；動作次數是連續有動作的段數。")
                     .font(.caption)
@@ -341,6 +362,115 @@ struct SleepNightReportView: View {
             }
         }
         return out
+    }
+}
+
+/// This night's average heart rate against the usual one (median of earlier nights).
+struct NightHeartRateComparison: View {
+    let average: Int
+    let baseline: Int
+
+    var body: some View {
+        let diff = average - baseline
+        let notable = diff >= NightHeartRateBaseline.notableRise
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("夜間平均心率比平常").font(.subheadline)
+                Spacer()
+                Text(diff == 0 ? "相同" : String(format: "%+d bpm", diff))
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(notable ? Palette.awake : Color.primary)
+            }
+            Text("平常是 \(baseline) bpm：之前最多 \(NightHeartRateBaseline.window) 晚夜間平均心率的中位數（至少要有 \(NightHeartRateBaseline.minimumNights) 晚）。"
+                 + (notable ? "感冒、熬夜、喝酒、壓力都可能讓夜間心率偏高；這不是醫療判斷。" : ""))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Night SpO2 drops, like the oxygen desaturation index, with its limits stated.
+struct SpO2DropsView: View {
+    let report: SleepNightReport
+    let drops: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                StatView(title: "血氧下降", value: "\(drops)", unit: "次")
+                if let perHour = report.spo2DropsPerHour {
+                    StatView(title: "每小時", value: String(format: "%.1f", perHour), unit: "次")
+                }
+                if let baseline = report.spo2Baseline {
+                    StatView(title: "這晚的基準", value: "\(baseline)", unit: "%")
+                }
+            }
+            Text("血氧比這晚的中位數低 \(SleepNightReport.spo2DropPoints) 點以上、連續的分鐘算一次下降。類似醫療上的血氧下降指數（ODI），但手環是每分鐘平均值，短暫下降可能被平均掉；只供參考，不是睡眠呼吸中止的診斷。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - Exercise
+
+struct ExerciseDetailView: View {
+    @EnvironmentObject var health: HealthStore
+    let exercise: Exercise
+
+    var body: some View {
+        let e = exercise
+        let samples = health.summary(for: e.start).heartRates.filter { $0.date >= e.start && $0.date <= e.end }
+        ScrollView {
+            VStack(spacing: 16) {
+                Card(title: e.name) {
+                    Text("\(Fmt.time(e.start)) – \(Fmt.time(e.end))").font(.subheadline).foregroundStyle(.secondary)
+                    HStack {
+                        StatView(title: "運動時間", value: Fmt.duration(e.minutes))
+                        if let d = e.distanceMeters { StatView(title: "距離", value: Fmt.km(d), unit: "公里") }
+                        if let k = e.kilocalories { StatView(title: "熱量", value: "\(Int(k.rounded()))", unit: "大卡") }
+                    }
+                    HStack {
+                        if let s = e.steps { StatView(title: "步數", value: s.formatted(), unit: "步") }
+                        if let speed = e.meanSpeed, let pace = Fmt.pace(speed) {
+                            StatView(title: "平均配速", value: pace, unit: "／公里")
+                        }
+                        if let c = e.meanCadence {
+                            StatView(title: "平均步頻", value: "\(c)", unit: "步／分")
+                        }
+                    }
+                }
+                if e.meanHeartRate != nil || e.maxHeartRate != nil {
+                    Card(title: "心率") {
+                        HStack {
+                            if let v = e.minHeartRate { StatView(title: "最低", value: "\(v)", unit: "bpm") }
+                            if let v = e.meanHeartRate { StatView(title: "平均", value: "\(v)", unit: "bpm") }
+                            if let v = e.maxHeartRate { StatView(title: "最高", value: "\(v)", unit: "bpm") }
+                        }
+                        if samples.count >= 2 {
+                            Chart(samples, id: \.date) { s in
+                                LineMark(x: .value("時間", s.date), y: .value("心率", s.value))
+                                    .foregroundStyle(Palette.heart)
+                                    .interpolationMethod(.monotone)
+                            }
+                            .chartXScale(domain: e.start...e.end)
+                            .frame(height: 140)
+                            .accessibilityLabel("運動期間的心率")
+                        }
+                        if let age = health.age, let mean = e.meanHeartRate {
+                            let maxHR = HeartRateZones.maxHeartRate(age: age)
+                            Text("平均心率是最大心率（\(maxHR) bpm）的 \(Int((Double(mean) * 100 / Double(maxHR)).rounded()))%。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Text("這是手環自己記錄的運動（自動偵測或在手環上開始）。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding()
+        }
+        .background(Palette.page)
+        .navigationTitle(e.name)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -470,6 +600,13 @@ struct VitalDetailView: View {
                 } else {
                     statsCard(samples)
                     chartCard(samples)
+                    if kind == .spo2,
+                       let report = summary.sleeps.filter(\.isNight).max(by: { $0.asleepMinutes < $1.asleepMinutes })?.report,
+                       let drops = report.spo2Drops {
+                        Card(title: "夜間血氧下降") {
+                            SpO2DropsView(report: report, drops: drops)
+                        }
+                    }
                     listCard(samples)
                 }
             }

@@ -22,9 +22,28 @@ public struct SleepNightReport: Equatable, Sendable {
     public let longestStillMinutes: Int
     public let lowestHeartRate: Int?
     public let averageHeartRate: Int?
+    public let heartRateReadings: Int
     public let lowestSpO2: Int?
     /// Readings below 90 %.
     public let spo2Below90: Int
+    /// The median SpO2 of the night, the reference for drops; nil with fewer than
+    /// `minimumSpO2Readings` readings.
+    public let spo2Baseline: Int?
+    /// Runs of consecutive readings at least `spo2DropPoints` below the baseline.
+    public let spo2Drops: Int?
+    /// Drops per hour of readings (one reading a minute).
+    public var spo2DropsPerHour: Double? {
+        guard let drops = spo2Drops, spo2Readings > 0 else { return nil }
+        return Double(drops) / (Double(spo2Readings) / 60)
+    }
+    public let spo2Readings: Int
+
+    /// Like the oxygen desaturation index (ODI 3 %): a drop is SpO2 at least 3 points below the
+    /// night's own median. The band gives one averaged value a minute, so short dips can be
+    /// averaged away; this is not a diagnosis.
+    public static let spo2DropPoints = 3
+    /// About an hour of per-minute readings; a single summary value is not enough.
+    public static let minimumSpO2Readings = 60
 
     public var minutes: Int { moving.count }
     /// Share of the measured minutes the wrist was still, 0–100.
@@ -66,12 +85,29 @@ public struct SleepNightReport: Equatable, Sendable {
 
         func inSleep(_ v: VitalSample) -> Bool { v.date >= episode.start && v.date <= episode.end }
         let hr = heartRates.filter(inSleep).map(\.value)
-        let o2 = spo2.filter(inSleep).map(\.value)
+        let o2 = spo2.filter(inSleep).sorted { $0.date < $1.date }.map(\.value)
         if moving.isEmpty && hr.isEmpty && o2.isEmpty { return nil }
+        var baseline: Int?, drops: Int?
+        if o2.count >= minimumSpO2Readings {
+            let sorted = o2.sorted()
+            let median = sorted.count % 2 == 1 ? Double(sorted[sorted.count / 2])
+                : Double(sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2
+            let b = Int(median.rounded(.down))
+            var count = 0, inDrop = false
+            for v in o2 {
+                let low = v <= b - spo2DropPoints
+                if low && !inDrop { count += 1 }
+                inDrop = low
+            }
+            baseline = b
+            drops = count
+        }
         return SleepNightReport(
             moving: moving, start: start, movementCount: movementCount, stillMinutes: still,
             longestStillMinutes: longest, lowestHeartRate: hr.min(),
             averageHeartRate: hr.isEmpty ? nil : Int((Double(hr.reduce(0, +)) / Double(hr.count)).rounded()),
-            lowestSpO2: o2.min(), spo2Below90: o2.filter { $0 < 90 }.count)
+            heartRateReadings: hr.count,
+            lowestSpO2: o2.min(), spo2Below90: o2.filter { $0 < 90 }.count,
+            spo2Baseline: baseline, spo2Drops: drops, spo2Readings: o2.count)
     }
 }

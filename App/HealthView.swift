@@ -93,6 +93,9 @@ struct DayDashboard: View {
                     StatView(title: "距離", value: Fmt.km(s.distanceMeters), unit: "公里")
                     StatView(title: "活動熱量", value: "\(Int(s.kilocalories.rounded()))", unit: "大卡")
                     StatView(title: "活動時間", value: "\(s.activeMinutes)", unit: "分鐘")
+                    let intensity = IntensityAnalysis.minutes(steps: s.stepIntervals, exercises: s.exercises,
+                                                              maxHeartRate: health.age.map { HeartRateZones.maxHeartRate(age: $0) })
+                    StatView(title: "中高強度", value: "\(intensity.moderate + intensity.vigorous)", unit: "分鐘")
                 }
             }
             if s.steps > 0 {
@@ -144,7 +147,16 @@ struct DayDashboard: View {
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(events.enumerated()), id: \.offset) { index, event in
-                        TimelineRow(event: event, isLast: index == events.count - 1)
+                        if case .exercise(let e) = event {
+                            NavigationLink {
+                                ExerciseDetailView(exercise: e)
+                            } label: {
+                                TimelineRow(event: event, isLast: index == events.count - 1, showsChevron: true)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            TimelineRow(event: event, isLast: index == events.count - 1)
+                        }
                     }
                 }
             }
@@ -336,6 +348,7 @@ struct SummaryTile: View {
 struct TimelineRow: View {
     let event: TimelineEvent
     let isLast: Bool
+    var showsChevron = false
 
     private struct RowContent {
         let icon: String
@@ -358,6 +371,13 @@ struct TimelineRow: View {
         case .peakHeartRate(let v):
             return RowContent(icon: "heart.fill", tint: Palette.heart, title: "今日最高心率",
                            detail: "\(v.value) bpm")
+        case .exercise(let e):
+            var parts: [String] = []
+            if let d = e.distanceMeters { parts.append("\(Fmt.km(d)) 公里") }
+            if let s = e.steps { parts.append("\(s.formatted()) 步") }
+            if let hr = e.meanHeartRate { parts.append("平均心率 \(hr)") }
+            return RowContent(icon: e.icon, tint: Palette.heart, title: "\(e.name) \(e.minutes) 分鐘",
+                           detail: parts.isEmpty ? "手環記錄的運動" : parts.joined(separator: "・"))
         }
     }
 
@@ -386,7 +406,11 @@ struct TimelineRow: View {
             .padding(.top, 4)
             .padding(.bottom, isLast ? 0 : 12)
             Spacer(minLength: 0)
+            if showsChevron {
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary).padding(.top, 8)
+            }
         }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }

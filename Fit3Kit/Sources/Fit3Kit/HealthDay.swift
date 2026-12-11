@@ -49,6 +49,7 @@ public extension HealthRecord {
         case .sleep(let e): return e.end
         case .sleepStage(let s): return s.end
         case .sleepMovement(let m): return m.start.addingTimeInterval(60 * Double(m.movement.count))
+        case .exercise(let e): return e.end
         }
     }
 }
@@ -68,9 +69,11 @@ public struct DaySummary: Equatable {
     public let sleeps: [SleepSummary]    // episodes that END on this day, sorted by start
     public let stepIntervals: [StepInterval]   // starting on this day, sorted by start
     public let sleepWindows: [SleepEpisode]    // every episode overlapping this day (for "awake" checks)
+    /// Exercises the band recorded, starting on this day, sorted by start.
+    public var exercises: [Exercise] = []
 
     public var hasAnyData: Bool {
-        steps > 0 || !heartRates.isEmpty || !spo2.isEmpty || !stress.isEmpty || !sleeps.isEmpty
+        steps > 0 || !heartRates.isEmpty || !spo2.isEmpty || !stress.isEmpty || !sleeps.isEmpty || !exercises.isEmpty
     }
 
     /// Sleep of the day; overlapping episodes count once (Fit3Sleep.durationMillis).
@@ -116,6 +119,7 @@ public enum HealthDaySummarizer {
         var stages: [SleepStage] = []
         var movements: [String: SleepMovement] = [:]
         var allHR: [VitalSample] = [], allO2: [VitalSample] = []
+        var exercises: [Exercise] = []
 
         var bandSteps: [StepInterval] = [], importedSteps: [StepInterval] = []
         for record in records {
@@ -128,6 +132,7 @@ public enum HealthDaySummarizer {
             case .sleep(let e): episodes.append(e)
             case .sleepStage(let s): stages.append(s)
             case .sleepMovement(let m): movements[m.sleepId] = m
+            case .exercise(let e) where inDay(e.start): exercises.append(e)
             default: break
             }
             switch record {
@@ -169,7 +174,7 @@ public enum HealthDaySummarizer {
                 return s
             }
 
-        return DaySummary(day: start, steps: steps, distanceMeters: distance, kilocalories: kcal,
+        var result = DaySummary(day: start, steps: steps, distanceMeters: distance, kilocalories: kcal,
                           activeMinutes: min(1440, activeMillis / 60_000), hourlySteps: hourly,
                           heartRates: hr.sorted { $0.date < $1.date },
                           spo2: o2.sorted { $0.date < $1.date },
@@ -177,6 +182,8 @@ public enum HealthDaySummarizer {
                           sleeps: sleeps,
                           stepIntervals: intervals.sorted { $0.start < $1.start },
                           sleepWindows: episodes.filter { $0.start < end && $0.end > start }.sorted { $0.start < $1.start })
+        result.exercises = exercises.sorted { $0.start < $1.start }
+        return result
     }
 }
 

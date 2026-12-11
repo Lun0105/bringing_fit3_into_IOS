@@ -73,6 +73,37 @@ enum Fmt {
     }
 
     static func km(_ meters: Double) -> String { String(format: "%.2f", meters / 1000) }
+
+    /// Pace from a speed in m/s, as minutes'seconds" per kilometre.
+    static func pace(_ metersPerSecond: Double) -> String? {
+        guard metersPerSecond > 0.2 else { return nil }
+        let seconds = Int((1000 / metersPerSecond).rounded())
+        return String(format: "%d'%02d\"", seconds / 60, seconds % 60)
+    }
+}
+
+// MARK: - Exercises
+
+extension Exercise {
+    /// Only the codes Samsung documents for the band (0, 1001, 1002) are named.
+    var name: String {
+        switch type {
+        case Exercise.walking: return "走路"
+        case Exercise.running: return "跑步"
+        case 0: return "其他運動"
+        default: return "運動（類型 \(type)）"
+        }
+    }
+
+    var icon: String {
+        switch type {
+        case Exercise.walking: return "figure.walk"
+        case Exercise.running: return "figure.run"
+        default: return "figure.mixed.cardio"
+        }
+    }
+
+    var minutes: Int { max(1, Int((Double(activeSeconds) / 60).rounded())) }
 }
 
 // MARK: - Shared pieces

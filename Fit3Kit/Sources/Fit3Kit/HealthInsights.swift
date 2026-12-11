@@ -117,19 +117,25 @@ public enum TimelineEvent: Equatable {
     case wake(SleepSummary)          // at the end of a sleep
     case activity(ActivitySession)   // at its start
     case peakHeartRate(VitalSample)
+    case exercise(Exercise)          // at its start
 
     public var date: Date {
         switch self {
         case .wake(let s): return s.episode.end
         case .activity(let a): return a.start
         case .peakHeartRate(let v): return v.date
+        case .exercise(let e): return e.start
         }
     }
 
-    /// The day's events in time order.
+    /// The day's events in time order. Walking periods found from steps are left out where the
+    /// band recorded an exercise at the same time.
     public static func timeline(for day: DaySummary) -> [TimelineEvent] {
         var events: [TimelineEvent] = day.sleeps.map { .wake($0) }
-        events += ActivitySessions.find(day.stepIntervals).map { .activity($0) }
+        events += day.exercises.map { .exercise($0) }
+        events += ActivitySessions.find(day.stepIntervals)
+            .filter { a in !day.exercises.contains { $0.start < a.end && $0.end > a.start } }
+            .map { .activity($0) }
         if let peak = day.heartRates.max(by: { $0.value < $1.value }) { events.append(.peakHeartRate(peak)) }
         return events.sorted { $0.date < $1.date }
     }
@@ -165,8 +171,12 @@ public struct DayTrend: Equatable {
     public let heartRateMax: Int?
     public let heartRateAverage: Int?
     public let restingHeartRate: Int?
+    /// Average heart rate during the main night sleep (with enough readings).
+    public let nightHeartRate: Int?
+    public let intensity: IntensityMinutes
 
-    public init(_ d: DaySummary) {
+    /// `maxHeartRate` (from the user's age) lets exercises count toward intensity minutes.
+    public init(_ d: DaySummary, maxHeartRate: Int? = nil) {
         day = d.day
         steps = d.steps
         distanceMeters = d.distanceMeters
@@ -188,6 +198,11 @@ public struct DayTrend: Equatable {
         heartRateMax = values.max()
         heartRateAverage = values.isEmpty ? nil : Int((Double(values.reduce(0, +)) / Double(values.count)).rounded())
         restingHeartRate = RestingHeartRate.estimate(for: d)
+        let night = d.sleeps.filter(\.isNight).max { $0.asleepMinutes < $1.asleepMinutes }
+        nightHeartRate = night?.report.flatMap {
+            $0.heartRateReadings >= NightHeartRateBaseline.minimumReadings ? $0.averageHeartRate : nil
+        }
+        intensity = IntensityAnalysis.minutes(steps: d.stepIntervals, exercises: d.exercises, maxHeartRate: maxHeartRate)
     }
 }
 
@@ -198,8 +213,10 @@ public struct PeriodStats: Equatable {
     public let averageRestingHeartRate: Int?
     public let averageBedtimeMinutes: Int?
     public let averageWakeMinutes: Int?
+    public let regularity: SleepRegularity?
+    public let intensity: IntensityMinutes
 
-    public init(_ days: [DayTrend]) {
+    public init(_ days: [DayTrend], calendar: Calendar = .current) {
         func mean(_ xs: [Int]) -> Int? {
             xs.isEmpty ? nil : Int((Double(xs.reduce(0, +)) / Double(xs.count)).rounded())
         }
@@ -209,5 +226,11 @@ public struct PeriodStats: Equatable {
         averageRestingHeartRate = mean(days.compactMap(\.restingHeartRate))
         averageBedtimeMinutes = mean(days.compactMap(\.mainSleep?.bedtimeMinutes))
         averageWakeMinutes = mean(days.compactMap(\.mainSleep?.wakeMinutes))
+        regularity = SleepRegularity.make(days.compactMap { d in d.mainSleep.map { (day: d.day, timing: $0) } },
+                                          calendar: calendar)
+        intensity = days.reduce(into: IntensityMinutes()) {
+            $0.moderate += $1.intensity.moderate
+            $0.vigorous += $1.intensity.vigorous
+        }
     }
 }

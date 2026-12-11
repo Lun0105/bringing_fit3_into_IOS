@@ -30,7 +30,10 @@ final class HealthStore: ObservableObject {
     }
     /// Age for heart rate zones; nil until the user sets it.
     @Published var age: Int? {
-        didSet { UserDefaults.standard.set(age ?? 0, forKey: "health.age") }
+        didSet {
+            UserDefaults.standard.set(age ?? 0, forKey: "health.age")
+            trendCache = [:]   // intensity minutes of exercises depend on the maximum heart rate
+        }
     }
 
     private var records: [String: HealthRecord] = [:]
@@ -187,7 +190,7 @@ final class HealthStore: ObservableObject {
             if let hit = trendCache[day] {
                 out.append(hit)
             } else {
-                let trend = DayTrend(summary(for: day))
+                let trend = DayTrend(summary(for: day), maxHeartRate: age.map { HeartRateZones.maxHeartRate(age: $0) })
                 trendCache[day] = trend
                 out.append(trend)
             }
@@ -195,6 +198,15 @@ final class HealthStore: ObservableObject {
             day = next
         }
         return out
+    }
+
+    /// The usual night heart rate before `day`: the median of up to 30 earlier nights' averages.
+    func nightHeartRateBaseline(before day: Date) -> Int? {
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: day)
+        guard let from = calendar.date(byAdding: .day, value: -NightHeartRateBaseline.window, to: start),
+              let to = calendar.date(byAdding: .day, value: -1, to: start) else { return nil }
+        return NightHeartRateBaseline.baseline(trends(from: from, to: to).compactMap(\.nightHeartRate))
     }
 
     private func currentIndex() -> [Int: [HealthRecord]] {
@@ -217,6 +229,7 @@ final class HealthStore: ObservableObject {
         case .sleep(let e): anchor = e.start
         case .sleepStage(let s): anchor = s.start
         case .sleepMovement(let m): anchor = m.start
+        case .exercise(let e): anchor = e.start
         }
         return utcDay(anchor)
     }
