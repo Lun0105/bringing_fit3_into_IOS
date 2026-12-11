@@ -336,7 +336,7 @@ public enum HealthCodec {
             guard length > 0, length <= 65_536, offset + length <= m.count else { return nil }
             guard let fields = parseVitalFields(type: type, m, offset, offset + length) else { return nil }
             offset += length
-            if let record = vitalRecord(type: type, fields) { out.append(record) }
+            out += vitalRecords(type: type, fields)
             if more == 0 { return out }
         }
         return nil
@@ -371,7 +371,7 @@ public enum HealthCodec {
         }
     }
 
-    /// Returns the fixed-width fields of one record (blobs are skipped), or nil if malformed.
+    /// Returns the fields of one record (blobs too, without their length), or nil if malformed.
     static func parseVitalFields(type: Int, _ b: [UInt8], _ start: Int, _ end: Int) -> [Int: [UInt8]]? {
         var fields: [Int: [UInt8]] = [:]
         var offset = start
@@ -383,6 +383,7 @@ public enum HealthCodec {
                 guard offset + 4 <= end, let blob = LE.readI32(b, offset) else { return nil }
                 offset += 4
                 guard blob >= 0, blob <= 65_536, offset + Int(blob) <= end else { return nil }
+                fields[id] = Array(b[offset..<(offset + Int(blob))])
                 offset += Int(blob)
             } else {
                 guard offset + width <= end else { return nil }
@@ -391,6 +392,35 @@ public enum HealthCodec {
             }
         }
         return fields
+    }
+
+    static func vitalRecords(type: Int, _ f: [Int: [UInt8]]) -> [HealthRecord] {
+        // An overnight SpO2 record carries its per-minute readings in field 175; use them
+        // instead of the one summary value when they all look right.
+        if type == dataSpO2, let blob = f[175], let minutes = parseSpO2Minutes(blob), !minutes.isEmpty {
+            return minutes.map(HealthRecord.spo2)
+        }
+        return vitalRecord(type: type, f).map { [$0] } ?? []
+    }
+
+    /// SpO2 field 175: 11-byte rows of value, minimum, maximum (1 byte each), then the start and
+    /// end time of the minute (4 bytes each). Verified on a real night: 385 rows of 59 seconds,
+    /// whose lowest minimum and highest maximum match the record's fields 171 and 172.
+    /// Each reading is dated at the end of its minute, like the Samsung Health export.
+    /// Returns nil if any row is implausible, so a misread never replaces the summary.
+    static func parseSpO2Minutes(_ blob: [UInt8]) -> [VitalSample]? {
+        guard blob.count % 11 == 0 else { return nil }
+        var out: [VitalSample] = []
+        for offset in stride(from: 0, to: blob.count, by: 11) {
+            let value = Int(blob[offset]), low = Int(blob[offset + 1]), high = Int(blob[offset + 2])
+            guard let s = LE.readU32(blob, offset + 3), let e = LE.readU32(blob, offset + 7),
+                  (50...100).contains(low), (50...100).contains(high), low <= value, value <= high,
+                  e >= s, e - s <= 3600 else { return nil }
+            let end = healthDate(e)
+            guard end.timeIntervalSince1970 >= 946_684_800 else { return nil }
+            out.append(VitalSample(date: end, value: value))
+        }
+        return out
     }
 
     static func vitalRecord(type: Int, _ f: [Int: [UInt8]]) -> HealthRecord? {

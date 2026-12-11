@@ -209,6 +209,31 @@ final class HealthRecordTests: XCTestCase {
         XCTAssertEqual(e.score, 82)
     }
 
+    func testOvernightSpO2UsesPerMinuteReadings() {
+        let end = Date(timeIntervalSince1970: 1_790_000_000), start = end - 6 * 3600
+        func row(_ value: UInt8, _ low: UInt8, _ high: UInt8, _ minuteEnd: Date) -> [UInt8] {
+            [value, low, high] + healthTime(minuteEnd - 59) + healthTime(minuteEnd)
+        }
+        func packet(_ rows: [UInt8]) -> [UInt8] {
+            vitalPacket(112, [[1] + healthTime(start), [2] + healthTime(end), [3] + LE.u32(28_800_000),
+                              [169, 97], [170, 0], [171, 94], [172, 100], [174] + LE.u32(0), [173, 0x45, 0x7a],
+                              [175] + LE.u32(UInt32(rows.count)) + rows])
+        }
+        let good = row(99, 99, 100, start + 60) + row(95, 94, 96, start + 120)
+        XCTAssertEqual(HealthCodec.parseRecords(packet(good)),
+                       [.spo2(VitalSample(date: start + 60, value: 99)), .spo2(VitalSample(date: start + 120, value: 95))])
+
+        // One implausible row (value above its maximum): keep the summary, never a misread.
+        let bad = row(99, 99, 100, start + 60) + row(97, 94, 96, start + 120)
+        XCTAssertEqual(HealthCodec.parseRecords(packet(bad)), [.spo2(VitalSample(date: end, value: 97))])
+        // Minimum above maximum must not crash.
+        XCTAssertEqual(HealthCodec.parseRecords(packet(row(95, 99, 90, start + 60))),
+                       [.spo2(VitalSample(date: end, value: 97))])
+        // A length that is not whole rows: summary.
+        XCTAssertEqual(HealthCodec.parseRecords(packet(Array(good.dropLast()))),
+                       [.spo2(VitalSample(date: end, value: 97))])
+    }
+
     func testHeartRateWithMinuteBinBlobIsSkippedNotMisread() {
         let now = Date(timeIntervalSince1970: 1_790_000_000)
         let blob: [UInt8] = [36] + LE.u32(3) + [32, 200, 32]   // bytes inside the blob must be ignored
