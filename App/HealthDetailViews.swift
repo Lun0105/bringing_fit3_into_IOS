@@ -412,6 +412,81 @@ struct SpO2DropsView: View {
 
 // MARK: - Exercise
 
+/// Every exercise the band recorded on one day.
+struct ExerciseListView: View {
+    @EnvironmentObject var health: HealthStore
+    let day: Date
+
+    var body: some View {
+        let exercises = health.summary(for: day).exercises
+        ScrollView {
+            VStack(spacing: 16) {
+                if exercises.isEmpty {
+                    Card {
+                        Text("這一天沒有手環記錄的運動。在手環上開始運動，或手環自動偵測到走路、跑步後，同步就會出現。")
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    let meters = exercises.reduce(0) { $0 + ($1.distanceMeters ?? 0) }
+                    let kcal = exercises.reduce(0) { $0 + ($1.kilocalories ?? 0) }
+                    Card {
+                        HStack {
+                            StatView(title: "次數", value: "\(exercises.count)", unit: "次")
+                            StatView(title: "總時間", value: Fmt.duration(DayDashboard.exerciseMinutes(exercises)))
+                        }
+                        HStack {
+                            StatView(title: "總距離", value: meters > 0 ? Fmt.km(meters) : "—", unit: meters > 0 ? "公里" : "")
+                            StatView(title: "總熱量", value: kcal > 0 ? "\(Int(kcal.rounded()))" : "—", unit: kcal > 0 ? "大卡" : "")
+                        }
+                    }
+                    Card(title: "每一次運動") {
+                        ForEach(exercises, id: \.id) { e in
+                            NavigationLink {
+                                ExerciseDetailView(exercise: e)
+                            } label: {
+                                ExerciseRow(exercise: e)
+                            }
+                            .buttonStyle(.plain)
+                            if e.id != exercises.last?.id { Divider() }
+                        }
+                    }
+                }
+            }
+            .padding()
+        }
+        .background(Palette.page)
+        .navigationTitle("運動・\(Fmt.dayTitle(day))")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct ExerciseRow: View {
+    let exercise: Exercise
+
+    var body: some View {
+        let e = exercise
+        var parts = ["\(Fmt.time(e.start))–\(Fmt.time(e.end))", Fmt.duration(e.minutes)]
+        if let d = e.distanceMeters { parts.append("\(Fmt.km(d)) 公里") }
+        if let hr = e.meanHeartRate { parts.append("平均心率 \(hr)") }
+        return HStack(spacing: 12) {
+            Image(systemName: e.icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.heart)
+                .frame(width: 32, height: 32)
+                .background(Palette.heart.opacity(0.15), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(e.name).font(.subheadline.weight(.semibold))
+                Text(parts.joined(separator: "・")).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct ExerciseDetailView: View {
     @EnvironmentObject var health: HealthStore
     let exercise: Exercise

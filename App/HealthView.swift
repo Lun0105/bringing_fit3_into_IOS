@@ -135,6 +135,13 @@ struct DayDashboard: View {
                             value: Self.average(s.stress).map { "\($0)" } ?? "—", unit: "",
                             detail: Self.rangeText(s.stress, unit: "") ?? "沒有資料")
             }
+            NavigationLink {
+                ExerciseListView(day: s.day)
+            } label: {
+                SummaryTile(icon: "figure.run", tint: Palette.heart, title: "運動",
+                            value: s.exercises.isEmpty ? "—" : Fmt.duration(Self.exerciseMinutes(s.exercises)), unit: "",
+                            detail: Self.exerciseDetail(s.exercises))
+            }
         }
         .buttonStyle(.plain)
     }
@@ -175,6 +182,16 @@ struct DayDashboard: View {
         guard let low = samples.map(\.value).min(), let high = samples.map(\.value).max() else { return nil }
         let suffix = unit.isEmpty ? "" : " \(unit)"
         return low == high ? "\(low)\(suffix)" : "\(low)–\(high)\(suffix)"
+    }
+
+    static func exerciseMinutes(_ exercises: [Exercise]) -> Int {
+        Int((Double(exercises.reduce(0) { $0 + $1.activeSeconds }) / 60).rounded())
+    }
+
+    static func exerciseDetail(_ exercises: [Exercise]) -> String {
+        guard !exercises.isEmpty else { return "沒有紀錄" }
+        let meters = exercises.reduce(0) { $0 + ($1.distanceMeters ?? 0) }
+        return meters > 0 ? "\(exercises.count) 次・\(Fmt.km(meters)) 公里" : "\(exercises.count) 次"
     }
 
     static func sleepDetail(_ s: DaySummary) -> String {

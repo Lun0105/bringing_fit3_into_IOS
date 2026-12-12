@@ -131,5 +131,27 @@ final class ActivityAnalysisTests: XCTestCase {
         }
         XCTAssertFalse(activities.contains { $0.start < walk.end && $0.end > walk.start })
         XCTAssertEqual(DayTrend(day).intensity, IntensityMinutes(moderate: 35, vigorous: 0))
+        XCTAssertEqual(DayTrend(day).exerciseCount, 1)
+        XCTAssertEqual(DayTrend(day).exerciseMinutes, 20)
+        XCTAssertEqual(DayTrend(day).exerciseDistanceMeters, 0)   // no distance recorded
+    }
+
+    func testExerciseTotalsOverAPeriod() {
+        func run(_ id: String, _ start: Date, seconds: Int, meters: Double?) -> HealthRecord {
+            .exercise(Exercise(id: id, type: Exercise.running, start: start, end: start.addingTimeInterval(Double(seconds)),
+                               activeSeconds: seconds, kilocalories: nil, distanceMeters: meters, steps: nil,
+                               meanSpeed: nil, maxSpeed: nil, meanCadence: nil, maxCadence: nil,
+                               meanHeartRate: nil, minHeartRate: nil, maxHeartRate: nil))
+        }
+        let records = [run("a", t(2, 7), seconds: 1_500, meters: 4_000),   // 25 minutes
+                       run("b", t(2, 18), seconds: 630, meters: nil),     // 10.5 minutes, no distance
+                       run("c", t(4, 7), seconds: 1_800, meters: 5_000)]
+        let days = [2, 3, 4].map { DayTrend(HealthDaySummarizer.summary(of: records, day: t($0, 12), calendar: cal)) }
+        XCTAssertEqual(days.map(\.exerciseCount), [2, 0, 1])
+        XCTAssertEqual(days.map(\.exerciseMinutes), [36, 0, 30])           // 2,130 s → 35.5 → 36
+        let stats = PeriodStats(days, calendar: cal)
+        XCTAssertEqual(stats.exerciseCount, 3)
+        XCTAssertEqual(stats.exerciseMinutes, 66)
+        XCTAssertEqual(stats.exerciseDistanceMeters, 9_000)
     }
 }

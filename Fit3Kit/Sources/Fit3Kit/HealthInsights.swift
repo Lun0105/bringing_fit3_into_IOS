@@ -174,6 +174,10 @@ public struct DayTrend: Equatable {
     /// Average heart rate during the main night sleep (with enough readings).
     public let nightHeartRate: Int?
     public let intensity: IntensityMinutes
+    /// Exercises the band recorded that started on this day.
+    public let exerciseCount: Int
+    public let exerciseMinutes: Int
+    public let exerciseDistanceMeters: Double
 
     /// `maxHeartRate` (from the user's age) lets exercises count toward intensity minutes.
     public init(_ d: DaySummary, maxHeartRate: Int? = nil) {
@@ -203,6 +207,9 @@ public struct DayTrend: Equatable {
             $0.heartRateReadings >= NightHeartRateBaseline.minimumReadings ? $0.averageHeartRate : nil
         }
         intensity = IntensityAnalysis.minutes(steps: d.stepIntervals, exercises: d.exercises, maxHeartRate: maxHeartRate)
+        exerciseCount = d.exercises.count
+        exerciseMinutes = Int((Double(d.exercises.reduce(0) { $0 + $1.activeSeconds }) / 60).rounded())
+        exerciseDistanceMeters = d.exercises.reduce(0) { $0 + ($1.distanceMeters ?? 0) }
     }
 }
 
@@ -215,6 +222,9 @@ public struct PeriodStats: Equatable {
     public let averageWakeMinutes: Int?
     public let regularity: SleepRegularity?
     public let intensity: IntensityMinutes
+    public let exerciseCount: Int
+    public let exerciseMinutes: Int
+    public let exerciseDistanceMeters: Double
 
     public init(_ days: [DayTrend], calendar: Calendar = .current) {
         func mean(_ xs: [Int]) -> Int? {
@@ -232,5 +242,8 @@ public struct PeriodStats: Equatable {
             $0.moderate += $1.intensity.moderate
             $0.vigorous += $1.intensity.vigorous
         }
+        exerciseCount = days.reduce(0) { $0 + $1.exerciseCount }
+        exerciseMinutes = days.reduce(0) { $0 + $1.exerciseMinutes }
+        exerciseDistanceMeters = days.reduce(0) { $0 + $1.exerciseDistanceMeters }
     }
 }

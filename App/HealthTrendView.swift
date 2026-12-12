@@ -55,6 +55,7 @@ struct TrendView: View {
             navigator(interval, today: today)
             stepsCard(days, stats: stats, interval: interval, ticks: ticks)
             intensityCard(days, stats: stats, interval: interval, ticks: ticks)
+            exerciseCard(days, stats: stats, interval: interval, ticks: ticks)
             sleepCard(days, stats: stats, interval: interval, ticks: ticks)
             stagesCard(days, interval: interval, ticks: ticks)
             heartCard(days, stats: stats, interval: interval, ticks: ticks,
@@ -200,6 +201,46 @@ struct TrendView: View {
                  + "同一分鐘只算一次。合計時高強度 1 分鐘算 2 分鐘，對照世界衛生組織每週 \(target) 分鐘的建議。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Exercise
+
+    private func exerciseCard(_ days: [DayTrend], stats: PeriodStats, interval: DateInterval, ticks: [Date]) -> some View {
+        Card(title: "運動") {
+            HStack {
+                StatView(title: "次數", value: "\(stats.exerciseCount)", unit: "次")
+                StatView(title: "總時間", value: stats.exerciseCount == 0 ? "—" : Fmt.duration(stats.exerciseMinutes))
+                StatView(title: "總距離", value: stats.exerciseDistanceMeters > 0 ? Fmt.km(stats.exerciseDistanceMeters) : "—",
+                         unit: stats.exerciseDistanceMeters > 0 ? "公里" : "")
+            }
+            if stats.exerciseCount == 0 {
+                Text("這段期間沒有手環記錄的運動。").font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                Chart(days.filter { $0.exerciseMinutes > 0 }, id: \.day) { d in
+                    BarMark(x: .value("日期", d.day, unit: .day), y: .value("分鐘", d.exerciseMinutes))
+                        .foregroundStyle(Palette.heart)
+                        .cornerRadius(3)
+                }
+                .chartXScale(domain: interval.start...interval.end)
+                .chartXAxis {
+                    AxisMarks(values: ticks) { _ in
+                        AxisGridLine().foregroundStyle(Palette.grid)
+                        AxisValueLabel(format: tickFormat)
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks(position: .leading) { _ in
+                        AxisGridLine().foregroundStyle(Palette.grid)
+                        AxisValueLabel()
+                    }
+                }
+                .frame(height: 160)
+                .accessibilityLabel("每天運動分鐘數")
+                Text("手環記錄的運動（自動偵測或在手環上開始），每天的運動分鐘數。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
