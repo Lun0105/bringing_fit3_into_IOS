@@ -71,7 +71,7 @@ struct BandView: View {
                 Button(band.hasSavedBand ? "更換手環" : "搜尋 Galaxy Fit3") { showScanner = true }
             }
             if band.hasSavedBand {
-                Section("測試") {
+                Section {
                     Button("傳送測試通知") { band.sendTestNotification() }
                         .disabled(band.phase != .ready)
                     Button("清除手環上的所有通知") { band.clearNotifications(appName: nil) }
@@ -83,6 +83,10 @@ struct BandView: View {
                         band.requestBattery()
                     }
                     .disabled(band.phase != .ready)
+                } header: {
+                    Text("測試")
+                } footer: {
+                    Text("測試中：「清除手環上的所有通知」會逐則刪除最近 100 則通知。")
                 }
                 Section {
                     NavigationLink("切換錶面") { WatchFaceView() }

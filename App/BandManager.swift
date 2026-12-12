@@ -302,9 +302,28 @@ final class BandManager: NSObject, ObservableObject {
     private func removeNotifications(appName: String?) -> String {
         guard isReady else { return "手環未連線，沒有清除" }
         guard let name = NotificationIconStore.clean(appName) else {
-            send(service: SapService.notifications, NotificationCodec.clearAllFromMobile)
+            // The single "clear all" message alone did nothing on a Fit3 (2026-12-12), so every
+            // recent sequence is deleted one by one, including notifications sent before the
+            // sequences were remembered (they are numbered one after another).
+            let current = Int32(truncatingIfNeeded: defaults.integer(forKey: "band.notificationSequence"))
+            let sequences: [Int32] = current > 0 ? Array((max(1, current - 99)...current).reversed()) : []
+            let gen = generation
+            for (batch, start) in stride(from: 0, to: sequences.count, by: 10).enumerated() {
+                let chunk = Array(sequences[start..<min(start + 10, sequences.count)])
+                after(0.1 * Double(batch), gen) { me in
+                    for s in chunk {
+                        // Only the first one is written to the log, with its bytes.
+                        me.send(service: SapService.notifications, NotificationCodec.deleteFromMobile(sequence: s),
+                                logged: s == sequences.first)
+                    }
+                }
+            }
+            after(0.1 * Double((sequences.count + 9) / 10), gen) { me in
+                me.send(service: SapService.notifications, NotificationCodec.clearAllFromMobile)
+            }
             sentNotifications = []
-            let result = "已清除手環上的所有通知"
+            let result = sequences.isEmpty ? "還沒有送過通知到手環"
+                : "已送出刪除最近 \(sequences.count) 則通知（#\(sequences.last ?? 0)–#\(current)）的指令"
             log.add(result)
             return result
         }
