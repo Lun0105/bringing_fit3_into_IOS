@@ -180,12 +180,19 @@ final class HealthKitExport: ObservableObject {
 
         var batch: [HKObject] = []
         var batchDays: [(String, String)] = []
+        // Workouts written before whose exercise was removed (or no longer found from heart rate).
+        var staleWorkouts: [String] = []
+        let workoutsAllowed = allowedIds.contains(HKObjectType.workoutType().identifier)
         var samples = 0, daysWritten = 0
 
         func flush() async -> Bool {
-            if !batch.isEmpty {
+            if !batch.isEmpty || !staleWorkouts.isEmpty {
                 do {
-                    try await store.save(batch)
+                    if !batch.isEmpty { try await store.save(batch) }
+                    if workoutsAllowed && !staleWorkouts.isEmpty {
+                        let removed = try await deleteWorkouts(syncIdentifiers: staleWorkouts)
+                        if removed > 0 { log.add("從「健康」移除 \(removed) 筆體能訓練") }
+                    }
                 } catch {
                     status = Self.describe(error)
                     if let error = error as? HKError, error.code == .errorDatabaseInaccessible {
@@ -201,6 +208,7 @@ final class HealthKitExport: ObservableObject {
             daysWritten += batchDays.filter { !$0.1.hasPrefix("empty") }.count
             batch = []
             batchDays = []
+            staleWorkouts = []
             return true
         }
 
@@ -212,6 +220,9 @@ final class HealthKitExport: ObservableObject {
             if written[key] != print {
                 batch += makeSamples(summary, allowed: allowedIds)
                 batchDays.append((key, print))
+                let before = Self.exerciseIds(in: written[key] ?? "")
+                let now = Set(summary.exercises.map(\.id))
+                staleWorkouts += before.subtracting(now).sorted().map { HealthRecord.exercise(Self.placeholder($0)).syncIdentifier }
             }
             if batch.count >= 2000 {
                 guard await flush() else { return }
@@ -251,9 +262,38 @@ final class HealthKitExport: ObservableObject {
                      "\(Int(s.distanceMeters))", "\(Int(s.kilocalories))", "\(s.heartRates.count)",
                      "\(Int(s.heartRates.last?.date.timeIntervalSince1970 ?? 0))", "\(s.spo2.count)",
                      "\(Int(s.spo2.last?.date.timeIntervalSince1970 ?? 0))", sleeps]
-        // Only days with exercises change, so the other days are not written again.
-        if !s.exercises.isEmpty { parts.append("ex:" + s.exercises.map(\.id).joined(separator: ",")) }
+        // Only days with exercises change, so the other days are not written again. The sport and
+        // end are included: the user can change the sport, and exercise found from heart rate
+        // grows while it goes on.
+        if !s.exercises.isEmpty {
+            parts.append("ex:" + s.exercises.map { "\($0.id)~\($0.currentSport.rawValue)~\(Int($0.end.timeIntervalSince1970))" }
+                .joined(separator: ","))
+        }
         return parts.joined(separator: "|")
+    }
+
+    /// The exercise ids in a day's fingerprint (older fingerprints list the ids alone).
+    static func exerciseIds(in fingerprint: String) -> Set<String> {
+        guard let part = fingerprint.split(separator: "|").first(where: { $0.hasPrefix("ex:") }) else { return [] }
+        return Set(part.dropFirst(3).split(separator: ",").map { String($0.split(separator: "~").first ?? $0) })
+    }
+
+    /// An exercise with only its id, to build its sync identifier.
+    private static func placeholder(_ id: String) -> Exercise {
+        Exercise(id: id, type: 0, start: Date(), end: Date(), activeSeconds: 0, kilocalories: nil, distanceMeters: nil,
+                 steps: nil, meanSpeed: nil, maxSpeed: nil, meanCadence: nil, maxCadence: nil, meanHeartRate: nil,
+                 minHeartRate: nil, maxHeartRate: nil)
+    }
+
+    /// Deletes this app's workouts with these sync identifiers. Needs only write permission.
+    private func deleteWorkouts(syncIdentifiers: [String]) async throws -> Int {
+        let predicate = HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeySyncIdentifier,
+                                                    allowedValues: syncIdentifiers)
+        return try await withCheckedThrowingContinuation { continuation in
+            store.deleteObjects(of: HKObjectType.workoutType(), predicate: predicate) { _, count, error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: count) }
+            }
+        }
     }
 
     // MARK: Samples
@@ -321,10 +361,19 @@ final class HealthKitExport: ObservableObject {
         if allowed.contains(HKObjectType.workoutType().identifier) {
             for e in s.exercises where e.end > e.start {
                 let activity: HKWorkoutActivityType
-                switch e.type {
-                case Exercise.walking: activity = .walking
-                case Exercise.running: activity = .running
-                default: activity = .other
+                switch e.currentSport {
+                case .other: activity = .other
+                case .walking: activity = .walking
+                case .running: activity = .running
+                case .tennis: activity = .tennis
+                case .badminton: activity = .badminton
+                case .tableTennis: activity = .tableTennis
+                case .basketball: activity = .basketball
+                case .soccer: activity = .soccer
+                case .volleyball: activity = .volleyball
+                case .cycling: activity = .cycling
+                case .hiking: activity = .hiking
+                case .strength: activity = .traditionalStrengthTraining
                 }
                 let energy = e.kilocalories.map { HKQuantity(unit: .kilocalorie(), doubleValue: $0) }
                 let distance = e.distanceMeters.map { HKQuantity(unit: .meter(), doubleValue: $0) }

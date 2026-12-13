@@ -32,9 +32,15 @@ final class HealthStore: ObservableObject {
     @Published var age: Int? {
         didSet {
             UserDefaults.standard.set(age ?? 0, forKey: "health.age")
-            trendCache = [:]   // intensity minutes of exercises depend on the maximum heart rate
+            // Exercise found from heart rate and intensity minutes depend on the maximum heart rate.
+            summariesChanged()
         }
     }
+    /// The user's changes to exercises (another sport, removed).
+    @Published private(set) var exerciseEdits: ExerciseEdits
+
+    /// The maximum heart rate from the age; without an age no exercise is found from heart rate.
+    var maxHeartRate: Int? { age.map { HeartRateZones.maxHeartRate(age: $0) } }
 
     private var records: [String: HealthRecord] = [:]
     private var unreadableDays = Set<Int>()
@@ -55,6 +61,8 @@ final class HealthStore: ObservableObject {
         stepGoal = goal > 0 ? goal : 6000
         let savedAge = UserDefaults.standard.integer(forKey: "health.age")
         age = savedAge > 0 ? savedAge : nil
+        exerciseEdits = UserDefaults.standard.data(forKey: "health.exerciseEdits")
+            .flatMap { try? JSONDecoder().decode(ExerciseEdits.self, from: $0) } ?? ExerciseEdits()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let contents = Self.readFiles()
             DispatchQueue.main.async { [weak self] in
@@ -150,16 +158,42 @@ final class HealthStore: ObservableObject {
         return added
     }
 
-    /// Posted on the main queue whenever stored records change.
+    // MARK: Exercise edits
+
+    /// Shows the exercise as `sport` from now on.
+    func setSport(_ sport: Sport, for exerciseId: String) {
+        exerciseEdits.sports[exerciseId] = sport
+        saveExerciseEdits()
+    }
+
+    /// Hides the exercise (also from Apple Health). The band's records stay stored.
+    func removeExercise(_ exerciseId: String) {
+        exerciseEdits.removed.insert(exerciseId)
+        saveExerciseEdits()
+    }
+
+    private func saveExerciseEdits() {
+        if let data = try? JSONEncoder().encode(exerciseEdits) {
+            UserDefaults.standard.set(data, forKey: "health.exerciseEdits")
+        }
+        summariesChanged()
+    }
+
+    /// Posted on the main queue whenever stored records change, or anything that changes the
+    /// summaries built from them (age, exercise edits).
     static let didChange = Notification.Name("HealthStore.didChange")
 
     private func recordsChanged() {
-        defer { NotificationCenter.default.post(name: Self.didChange, object: nil) }
-        cache = [:]
-        trendCache = [:]
         dayIndex = nil
         recordCount = records.count
         earliestDay = records.values.map(\.latestDate).min().map { Calendar.current.startOfDay(for: $0) }
+        summariesChanged()
+    }
+
+    private func summariesChanged() {
+        defer { NotificationCenter.default.post(name: Self.didChange, object: nil) }
+        cache = [:]
+        trendCache = [:]
         revision += 1
     }
 
@@ -175,7 +209,8 @@ final class HealthStore: ObservableObject {
         let first = Self.utcDay(start.addingTimeInterval(-3 * 86_400))
         let last = Self.utcDay(start.addingTimeInterval(2 * 86_400))
         let nearby = (first...last).flatMap { index[$0] ?? [] }
-        let result = HealthDaySummarizer.summary(of: nearby, day: start, calendar: .current)
+        let result = HealthDaySummarizer.summary(of: nearby, day: start, calendar: .current,
+                                                 maxHeartRate: maxHeartRate, edits: exerciseEdits)
         cache[start] = result
         return result
     }
@@ -190,7 +225,7 @@ final class HealthStore: ObservableObject {
             if let hit = trendCache[day] {
                 out.append(hit)
             } else {
-                let trend = DayTrend(summary(for: day), maxHeartRate: age.map { HeartRateZones.maxHeartRate(age: $0) })
+                let trend = DayTrend(summary(for: day), maxHeartRate: maxHeartRate)
                 trendCache[day] = trend
                 out.append(trend)
             }

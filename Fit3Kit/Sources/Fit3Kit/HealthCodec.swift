@@ -645,6 +645,8 @@ public struct Exercise: Equatable, Codable, Sendable {
     public let meanHeartRate: Int?
     public let minHeartRate: Int?
     public let maxHeartRate: Int?
+    /// What the user said this exercise was; nil keeps the band's `type`.
+    public var sport: Sport? = nil
 
     public init(id: String, type: Int, start: Date, end: Date, activeSeconds: Int, kilocalories: Double?,
                 distanceMeters: Double?, steps: Int?, meanSpeed: Double?, maxSpeed: Double?,

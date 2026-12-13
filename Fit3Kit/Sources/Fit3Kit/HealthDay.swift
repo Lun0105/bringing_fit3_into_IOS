@@ -106,7 +106,10 @@ public struct SleepSummary: Equatable {
 }
 
 public enum HealthDaySummarizer {
-    public static func summary(of records: [HealthRecord], day: Date, calendar: Calendar = .current) -> DaySummary {
+    /// With `maxHeartRate` (from the user's age), exercise the band missed is found from heart rate
+    /// (`ExerciseDetection`); `edits` then changes or removes exercises.
+    public static func summary(of records: [HealthRecord], day: Date, calendar: Calendar = .current,
+                               maxHeartRate: Int? = nil, edits: ExerciseEdits = ExerciseEdits()) -> DaySummary {
         let start = calendar.startOfDay(for: day)
         let end = calendar.date(byAdding: .day, value: 1, to: start)!
         func inDay(_ d: Date) -> Bool { d >= start && d < end }
@@ -182,7 +185,13 @@ public enum HealthDaySummarizer {
                           sleeps: sleeps,
                           stepIntervals: intervals.sorted { $0.start < $1.start },
                           sleepWindows: episodes.filter { $0.start < end && $0.end > start }.sorted { $0.start < $1.start })
-        result.exercises = exercises.sorted { $0.start < $1.start }
+        var all = exercises
+        if let maxHeartRate {
+            all += ExerciseDetection.detect(steps: bandSteps, heartRates: result.heartRates,
+                                            maxHeartRate: maxHeartRate, excluding: exercises)
+                .filter { inDay($0.start) }
+        }
+        result.exercises = edits.apply(all).sorted { $0.start < $1.start }
         return result
     }
 }

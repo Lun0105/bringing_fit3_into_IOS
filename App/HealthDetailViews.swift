@@ -423,7 +423,7 @@ struct ExerciseListView: View {
             VStack(spacing: 16) {
                 if exercises.isEmpty {
                     Card {
-                        Text("這一天沒有手環記錄的運動。在手環上開始運動，或手環自動偵測到走路、跑步後，同步就會出現。")
+                        Text("這一天沒有運動。在手環上開始運動，或手環自動偵測到走路、跑步後，同步就會出現；走動時心率持續偏高的時段，App 也會算成運動。")
                             .foregroundStyle(.secondary)
                     }
                 } else {
@@ -451,6 +451,11 @@ struct ExerciseListView: View {
                         }
                     }
                 }
+                if health.age == nil {
+                    Text("到「心率」頁設定年齡後，App 才能用心率找出手環沒記到的運動（例如網球）。")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             .padding()
         }
@@ -468,6 +473,7 @@ struct ExerciseRow: View {
         var parts = ["\(Fmt.time(e.start))–\(Fmt.time(e.end))", Fmt.duration(e.minutes)]
         if let d = e.distanceMeters { parts.append("\(Fmt.km(d)) 公里") }
         if let hr = e.meanHeartRate { parts.append("平均心率 \(hr)") }
+        if e.isDetected { parts.append("App 依心率偵測") }
         return HStack(spacing: 12) {
             Image(systemName: e.icon)
                 .font(.system(size: 15, weight: .semibold))
@@ -489,10 +495,13 @@ struct ExerciseRow: View {
 
 struct ExerciseDetailView: View {
     @EnvironmentObject var health: HealthStore
+    @Environment(\.dismiss) private var dismiss
     let exercise: Exercise
+    @State private var confirmRemove = false
 
     var body: some View {
-        let e = exercise
+        // Read again, so a changed sport shows at once.
+        let e = health.summary(for: exercise.start).exercises.first { $0.id == exercise.id } ?? exercise
         let samples = health.summary(for: e.start).heartRates.filter { $0.date >= e.start && $0.date <= e.end }
         ScrollView {
             VStack(spacing: 16) {
@@ -537,7 +546,21 @@ struct ExerciseDetailView: View {
                         }
                     }
                 }
-                Text("這是手環自己記錄的運動（自動偵測或在手環上開始）。")
+                Card(title: "類型") {
+                    Picker("類型", selection: Binding(get: { e.currentSport },
+                                                    set: { health.setSport($0, for: e.id) })) {
+                        ForEach(Sport.allCases, id: \.self) { sport in
+                            Label(sport.name, systemImage: sport.icon).tag(sport)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("刪除這筆運動", role: .destructive) { confirmRemove = true }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Text(e.isDetected
+                     ? "這段是 App 找出來的：走動期間心率至少連續 10 分鐘達到最大心率的 64%（中等強度）。手環每 10 分鐘量一次心率，所以開始和結束時間大約有 5 分鐘誤差；步數、距離、熱量是這段時間的步數紀錄加總。"
+                     : "這是手環自己記錄的運動（自動偵測或在手環上開始）。")
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -546,6 +569,14 @@ struct ExerciseDetailView: View {
         .background(Palette.page)
         .navigationTitle(e.name)
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("刪除這筆運動？", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("刪除", role: .destructive) {
+                health.removeExercise(e.id)
+                dismiss()
+            }
+        } message: {
+            Text("這筆運動不再顯示、不計入運動統計，也會從 Apple「健康」移除。")
+        }
     }
 }
 

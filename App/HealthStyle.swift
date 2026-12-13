@@ -84,9 +84,47 @@ enum Fmt {
 
 // MARK: - Exercises
 
-extension Exercise {
-    /// Only the codes Samsung documents for the band (0, 1001, 1002) are named.
+extension Sport {
     var name: String {
+        switch self {
+        case .other: return "其他運動"
+        case .walking: return "走路"
+        case .running: return "跑步"
+        case .tennis: return "網球"
+        case .badminton: return "羽球"
+        case .tableTennis: return "桌球"
+        case .basketball: return "籃球"
+        case .soccer: return "足球"
+        case .volleyball: return "排球"
+        case .cycling: return "騎自行車"
+        case .hiking: return "登山"
+        case .strength: return "重量訓練"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .other: return "figure.mixed.cardio"
+        case .walking: return "figure.walk"
+        case .running: return "figure.run"
+        case .tennis: return "figure.tennis"
+        case .badminton: return "figure.badminton"
+        case .tableTennis: return "figure.table.tennis"
+        case .basketball: return "figure.basketball"
+        case .soccer: return "figure.soccer"
+        case .volleyball: return "figure.volleyball"
+        case .cycling: return "figure.outdoor.cycle"
+        case .hiking: return "figure.hiking"
+        case .strength: return "figure.strengthtraining.traditional"
+        }
+    }
+}
+
+extension Exercise {
+    /// What the user chose, else the band's type. Only the codes Samsung documents for the band
+    /// (0, 1001, 1002) are named.
+    var name: String {
+        if let sport { return sport.name }
         switch type {
         case Exercise.walking: return "走路"
         case Exercise.running: return "跑步"
@@ -96,12 +134,26 @@ extension Exercise {
     }
 
     var icon: String {
+        if let sport { return sport.icon }
         switch type {
         case Exercise.walking: return "figure.walk"
         case Exercise.running: return "figure.run"
         default: return "figure.mixed.cardio"
         }
     }
+
+    /// The sport shown in the type menu.
+    var currentSport: Sport {
+        if let sport { return sport }
+        switch type {
+        case Exercise.walking: return .walking
+        case Exercise.running: return .running
+        default: return .other
+        }
+    }
+
+    /// Found by the app from heart rate, not recorded by the band.
+    var isDetected: Bool { ExerciseDetection.isDetected(self) }
 
     var minutes: Int { max(1, Int((Double(activeSeconds) / 60).rounded())) }
 }
