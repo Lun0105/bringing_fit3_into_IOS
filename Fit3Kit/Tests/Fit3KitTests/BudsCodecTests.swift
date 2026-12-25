@@ -55,6 +55,36 @@ final class BudsCodecTests: XCTestCase {
         XCTAssertNil(BudsGATT.batteryPercent([]))
     }
 
+    /// Made-up identity and levels in the layout a Buds4 Pro broadcast (colour ID 361).
+    private let broadcast: [UInt8] = [
+        0x75, 0x00, 0x42, 0x09, 0x81, 0x02, 0x14, 0x15, 0x06, 0x21, 0x01, 0x48, 0x14, 0x0C, 0x01, 0x69,
+        0x05, 0xBC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x50, 0x3C, 0x64, 0x00, 0x05, 0x04,
+    ]
+
+    func testBroadcastBattery() {
+        let b = BudsBroadcast.decode(broadcast)
+        XCTAssertEqual(b?.modelColorID, 361)
+        XCTAssertEqual(b?.modelName, "Galaxy Buds4 Pro")
+        XCTAssertEqual(b?.identity, [0x11, 0x22, 0x33, 0x44, 0x55, 0x66])
+        XCTAssertEqual(b?.chargingCase, 80)
+        XCTAssertEqual(b?.left, 60)
+        XCTAssertEqual(b?.right, 100)
+    }
+
+    func testBroadcastWithoutScanResponseOrBattery() {
+        let advertOnly = BudsBroadcast.decode(Array(broadcast.prefix(26)))
+        XCTAssertEqual(advertOnly?.modelColorID, 361)
+        XCTAssertEqual(advertOnly?.hasBattery, false)
+        var out = broadcast
+        out[34] = 0xFF   // left earbud not available
+        XCTAssertNil(BudsBroadcast.decode(out)?.left)
+        XCTAssertEqual(BudsBroadcast.decode(out)?.right, 100)
+        // Another Samsung device's broadcast.
+        XCTAssertNil(BudsBroadcast.decode([0x75, 0x00, 0x42, 0x04, 0x01, 0x80, 0x60, 0x00, 0x7C, 0x2D, 0x0E, 0xBC,
+                                           0xE2, 0x02, 0x7C, 0x2D]))
+    }
+
     func testVolumeStateAndControl() {
         let state = BudsGATT.volumeState([128, 0, 7])
         XCTAssertEqual(state?.volume, 128)

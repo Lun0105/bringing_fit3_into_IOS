@@ -67,7 +67,11 @@ struct BudsView: View {
                 }
             }
             if let name = buds.name { LabeledContent("名稱", value: name) }
-            if let model = buds.modelNumber { LabeledContent("型號", value: model) }
+            if let model = buds.modelNumber {
+                LabeledContent("型號", value: model)
+            } else if let model = buds.broadcastModel {
+                LabeledContent("型號", value: model)
+            }
             if let fw = buds.firmware { LabeledContent("韌體", value: fw) }
             HStack {
                 batteryView("左耳", .left, "earbuds")
@@ -84,13 +88,15 @@ struct BudsView: View {
                 }
                 .accessibilityLabel("音量")
             }
-            if buds.phase == .notFound || buds.phase == .disconnected || buds.phase == .bluetoothOff {
+            if [.notFound, .disconnected, .bluetoothOff, .broadcastOnly].contains(buds.phase) {
                 Button("重新搜尋") { buds.retry() }
             }
         } header: {
             Text("Galaxy Buds")
         } footer: {
-            if buds.phase == .notFound {
+            if buds.phase == .broadcastOnly {
+                Text("iPhone 只用傳統藍牙連著耳機（播放聲音用），沒有藍牙 LE 連線，所以 App 只能從耳機對外的廣播讀到電量，無法調整設定。電量在這一頁開著時會更新。左右耳的對應還沒在 Buds4 Pro 上確認。")
+            } else if buds.phase == .notFound {
                 Text("""
                 找不到時可以依序試試：
                 1. 打開充電盒蓋，或把耳機戴上，等幾秒。

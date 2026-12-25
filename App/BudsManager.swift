@@ -32,6 +32,8 @@ final class BudsManager: NSObject, ObservableObject {
         case bluetoothOff = "藍牙未開啟"
         case searching = "搜尋中"
         case notFound = "找不到耳機"
+        /// No Bluetooth LE link, but the earbuds' broadcast gives the battery.
+        case broadcastOnly = "只收到廣播"
         case connecting = "連線中"
         case ready = "已連線"
         case disconnected = "已中斷"
@@ -42,6 +44,9 @@ final class BudsManager: NSObject, ObservableObject {
     @Published private(set) var modelNumber: String?
     @Published private(set) var firmware: String?
     @Published private(set) var battery: [BudsGATT.Part: Int] = [:]
+    /// The battery comes from the earbuds' broadcast, not from a Bluetooth LE link.
+    @Published private(set) var batteryFromBroadcast = false
+    @Published private(set) var broadcastModel: String?
     @Published private(set) var volume: Int?
     /// nil until the services are known; false means only battery and volume work.
     @Published private(set) var hasDataChannel: Bool?
@@ -78,6 +83,12 @@ final class BudsManager: NSObject, ObservableObject {
     private static let volumeService = CBUUID(string: BudsGATT.volumeControlService)
     private static let volumeStateChar = CBUUID(string: BudsGATT.volumeState)
     private static let volumeControlChar = CBUUID(string: BudsGATT.volumeControlPoint)
+
+    /// The pair's identity in its broadcast, so other people's earbuds nearby are ignored.
+    private var broadcastIdentity: [UInt8]? {
+        get { (defaults.array(forKey: "buds.broadcastIdentity") as? [Int])?.map { UInt8($0) } }
+        set { defaults.set(newValue?.map { Int($0) }, forKey: "buds.broadcastIdentity") }
+    }
 
     private var savedIdentifier: UUID? {
         get { defaults.string(forKey: "buds.identifier").flatMap(UUID.init(uuidString:)) }
@@ -128,6 +139,8 @@ final class BudsManager: NSObject, ObservableObject {
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
         peripheral = nil
         savedIdentifier = nil
+        broadcastIdentity = nil
+        broadcastModel = nil
         resetLink()
         phase = .idle
         log.add("耳機：已忘記這副耳機")
@@ -148,7 +161,7 @@ final class BudsManager: NSObject, ObservableObject {
         retryTimer?.invalidate()
         retryTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
             guard let self else { return }
-            guard self.phase == .searching || self.phase == .notFound else {
+            guard self.isLooking else {
                 if self.phase == .ready { self.pause() }
                 return
             }
@@ -163,7 +176,7 @@ final class BudsManager: NSObject, ObservableObject {
     /// Earbuds iOS already has a Bluetooth LE link with. Any device with the Samsung data
     /// channel counts, whatever its name; battery-only devices must look like earbuds.
     private func lookUpConnected() {
-        guard let central, central.state == .poweredOn, phase == .searching || phase == .notFound else { return }
+        guard let central, central.state == .poweredOn, isLooking else { return }
         let withDataChannel = central.retrieveConnectedPeripherals(withServices: [Self.dataChannelService])
         let withBattery = central.retrieveConnectedPeripherals(withServices: [Self.batteryService])
         for p in withDataChannel { note(p, "iOS 已連線，有 Samsung 設定通道") }
@@ -172,6 +185,33 @@ final class BudsManager: NSObject, ObservableObject {
             + withBattery.filter { $0.identifier == savedIdentifier || Self.looksLikeBuds($0.name) }
         if let p = candidates.first(where: { $0.identifier == savedIdentifier }) ?? candidates.first {
             connect(p)
+        }
+    }
+
+    private var isLooking: Bool { phase == .searching || phase == .notFound || phase == .broadcastOnly }
+
+    /// Battery from the earbuds' broadcast while there is no Bluetooth LE link. The first pair
+    /// heard close by (stronger than −75 dBm) is remembered; "忘記這副耳機" clears it.
+    private func takeBroadcast(_ data: Data?, rssi: Int) {
+        guard let data, isLooking, let b = BudsBroadcast.decode([UInt8](data)), b.hasBattery,
+              let identity = b.identity else { return }
+        if broadcastIdentity == nil {
+            guard rssi > -75 else { return }
+            broadcastIdentity = identity
+            log.add("耳機：記住這副耳機的廣播（型號代碼 \(b.modelColorID)）")
+        }
+        guard identity == broadcastIdentity else { return }
+        var levels: [BudsGATT.Part: Int] = [:]
+        levels[.left] = b.left
+        levels[.right] = b.right
+        levels[.chargingCase] = b.chargingCase
+        battery = levels
+        batteryFromBroadcast = true
+        broadcastModel = b.modelName
+        if phase != .broadcastOnly {
+            phase = .broadcastOnly
+            log.add("耳機：沒有藍牙 LE 連線，從廣播讀電量：左 \(b.left.map(String.init) ?? "—")、"
+                    + "右 \(b.right.map(String.init) ?? "—")、充電盒 \(b.chargingCase.map(String.init) ?? "—")")
         }
     }
 
@@ -202,6 +242,7 @@ final class BudsManager: NSObject, ObservableObject {
         volumeControl = nil
         batteryParts = [:]
         battery = [:]
+        batteryFromBroadcast = false
         volume = nil
         hasDataChannel = nil
         services = []
@@ -317,7 +358,8 @@ extension BudsManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDiscover p: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        guard phase == .searching || phase == .notFound else { return }
+        takeBroadcast(advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data, rssi: RSSI.intValue)
+        guard isLooking else { return }
         let advertised = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         let connectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue ?? false
         let serviceData = advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data] ?? [:]

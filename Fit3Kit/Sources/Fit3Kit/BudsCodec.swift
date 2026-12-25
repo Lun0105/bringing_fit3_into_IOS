@@ -168,3 +168,42 @@ public enum BudsGATT {
         [0x04, counter, UInt8(min(255, max(0, volume)))]
     }
 }
+
+/// What Galaxy Buds broadcast to everyone nearby (Samsung manufacturer data, company ID 0x0075),
+/// whether or not a phone has a Bluetooth LE link with them. Layout from Pinna, measured on
+/// Buds3 Pro and seen in the same form from a Buds4 Pro: iOS joins the advertisement (26 bytes) and
+/// the scan response (13 bytes) into one 39-byte value. The model and colour ID is big-endian at
+/// offset 14; the scan response is `[status] [6-byte identity] [case] [left] [right] [3 bytes]`.
+/// A battery value above 100 means "not available".
+public struct BudsBroadcast: Equatable, Sendable {
+    public let modelColorID: Int
+    /// The same for both earbuds of one pair; nil when the scan response is missing.
+    public let identity: [UInt8]?
+    public let left: Int?
+    public let right: Int?
+    public let chargingCase: Int?
+
+    public static let header: [UInt8] = [0x75, 0x00, 0x42, 0x09, 0x81, 0x02, 0x14, 0x15]
+    public static let fullLength = 39
+    public static let scanResponseOffset = 26
+
+    public var hasBattery: Bool { left != nil || right != nil || chargingCase != nil }
+
+    /// Galaxy Buds4 Pro colour IDs (Pinna's model table: 359, 360, 361).
+    public var modelName: String? {
+        (359...361).contains(modelColorID) ? "Galaxy Buds4 Pro" : nil
+    }
+
+    public static func decode(_ bytes: [UInt8]) -> BudsBroadcast? {
+        guard bytes.count >= 16, bytes.starts(with: header) else { return nil }
+        let model = Int(bytes[14]) << 8 | Int(bytes[15])
+        guard bytes.count == fullLength else {
+            return BudsBroadcast(modelColorID: model, identity: nil, left: nil, right: nil, chargingCase: nil)
+        }
+        let r = scanResponseOffset
+        func percent(_ v: UInt8) -> Int? { v <= 100 ? Int(v) : nil }
+        return BudsBroadcast(modelColorID: model, identity: Array(bytes[(r + 1)...(r + 6)]),
+                             left: percent(bytes[r + 8]), right: percent(bytes[r + 9]),
+                             chargingCase: percent(bytes[r + 7]))
+    }
+}
