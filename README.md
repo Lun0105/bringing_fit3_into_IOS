@@ -40,8 +40,9 @@ Fit3 Link 是一個非官方的 iPhone App，直接用藍牙和三星 Galaxy Fit
 | 鬧鐘震動 | iPhone 鬧鐘響起時，透過「捷徑」自動化讓手環像來電一樣持續震動；在手機按掉時手環也會停 | 已在 iPhone 上實測（手環勿擾時也會響） |
 | 切換錶面 | 切換手環上已安裝的錶面 | 已在 iPhone 上實測 |
 | 清除手環上的通知 | 打開 LINE 等 App 時（「捷徑」自動化），刪除手環上這個 App 的通知 | 手環頁的清除已在 iPhone 上實測有效；捷徑自動化與錶面紅點待確認 |
+| Galaxy Buds4 Pro 耳機 | 左右耳與充電盒電量、音量、噪音控制、環境音音量、等化器、左右平衡等設定、尋找耳機 | 尚未實測；Buds4 Pro 能否從 iPhone 調整設定，目前沒有人驗證過 |
 
-本專案的協定核心 `Fit3Kit` 有 104 個單元測試（協定部分大多使用從真實手環擷取的封包）。
+本專案的協定核心 `Fit3Kit` 有 111 個單元測試（協定部分大多使用從真實手環擷取的封包）。
 iOS App 的介面部分沒辦法在雲端編譯，第一次在 Xcode 建置時如果出現錯誤，請把錯誤訊息貼給我。
 
 ### iOS 做不到的事（任何第三方 App 都一樣）
@@ -330,6 +331,26 @@ App 沒辦法讀取 iPhone 的鬧鐘，所以要用「捷徑」自動化：
 
 ---
 
+## Galaxy Buds4 Pro 耳機
+
+右上角耳機圖示 🎧 打開「耳機」頁。耳機要先在 iPhone **設定 › 藍牙** 連上（照一般藍牙耳機配對），然後戴上或打開充電盒。
+
+| 項目 | 說明 |
+|---|---|
+| 電量 | 左耳、右耳、充電盒，連線時即時更新（標準藍牙電池服務） |
+| 音量 | 拖動滑桿調整（LE Audio 音量控制服務） |
+| 噪音控制 | 關閉／降噪／環境音／自適應、環境音音量 0–4、語音偵測 |
+| 音效 | 等化器預設（一般、低音增強、柔和、動態、清晰、高音增強）與自訂 9 段、左右平衡 |
+| 其他 | 通話時聽見自己的聲音、遊戲模式、單耳降噪、取下時暫停、無縫切換 |
+| 尋找耳機 | 讓耳機發出聲音（請先取下耳機） |
+
+- **讀不回耳機目前的設定**：Galaxy Buds 只透過傳統藍牙（RFCOMM）回報狀態，iOS 不開放給第三方 App。耳機另有一條藍牙 LE 的設定通道，寫進去的設定會生效，但不會回報。所以畫面上顯示的是**上次在本 App 送出的值**；在耳機上或其他手機改過的設定不會反映在這裡。「重新送出所有設定」可以把畫面上的值全部套用一次。
+- **Buds4 Pro 尚未驗證**：這條設定通道在 Galaxy Buds3 Pro 上已有人用 iPhone 實機驗證（Pinna 專案）；Buds4 Pro 是否同樣開放，要實際試過才知道。沒有設定通道時，耳機頁只顯示電量和音量。
+- 降噪強度、觸控手勢、頭部追蹤等，因為 Buds4 Pro 的訊息格式還沒確認，這一版沒有做。
+- 耳機使用獨立的藍牙連線，不會影響手環。只有打開耳機頁時才會連線。
+
+---
+
 ## 疑難排解
 
 - **一直停在「等待手環」**：確認手環在旁邊而且有電；舊 Android 手機的藍牙已關閉；必要時重置手環，在 iPhone 藍牙設定「忘記此裝置」，再到 App 右上角手錶圖示 ⌚ →「更換手環」。
@@ -392,5 +413,7 @@ cd Fit3Kit && swift test
 
 - [yuriyurin/Fit3-App](https://github.com/yuriyurin/Fit3-App)：Android 版非官方 App。傳輸層、OOBE、通知、健康資料協定都來自這裡。
 - [GokulArumugam/Fit3Bridge](https://github.com/GokulArumugam/Fit3Bridge)：iPhone 版。iOS 連線流程與來電協定在真機上的驗證來自這裡。
+- [timschneeb/GalaxyBudsClient](https://github.com/timschneeb/GalaxyBudsClient)（GPL-3.0）：Galaxy Buds 的訊息格式與 Buds4 Pro 的功能清單。
+- [ZASAonSK/Pinna](https://github.com/ZASAonSK/Pinna)（MIT，Copyright (c) 2026 ZASAonSK）：iPhone 透過藍牙 LE 控制 Galaxy Buds 的方法（設定通道、電池服務的左右耳標示）。授權聲明附在 `Fit3Kit/Sources/Fit3Kit/BudsCodec.swift` 開頭。
 
-Galaxy、Galaxy Fit 是 Samsung Electronics 的商標。
+Galaxy、Galaxy Fit、Galaxy Buds 是 Samsung Electronics 的商標。

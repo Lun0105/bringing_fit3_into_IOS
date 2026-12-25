@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import SwiftUI
 
-/// Opens on the health data. Top right: the band (status, tests, watch faces) and settings.
+/// Opens on the health data. Top right: Galaxy Buds, the band (status, tests, watch faces) and settings.
 struct ContentView: View {
     @EnvironmentObject var band: BandManager
 
@@ -11,6 +11,12 @@ struct ContentView: View {
             HealthView()
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarTrailing) {
+                        NavigationLink {
+                            BudsView()
+                        } label: {
+                            Image(systemName: "earbuds")
+                        }
+                        .accessibilityLabel("耳機")
                         NavigationLink {
                             BandView()
                         } label: {
