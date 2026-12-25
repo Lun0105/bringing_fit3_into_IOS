@@ -47,6 +47,8 @@ final class BudsManager: NSObject, ObservableObject {
     /// The battery comes from the earbuds' broadcast, not from a Bluetooth LE link.
     @Published private(set) var batteryFromBroadcast = false
     @Published private(set) var broadcastModel: String?
+    /// When the battery last changed hands (broadcast or Battery Service); kept across launches.
+    @Published private(set) var batteryUpdated: Date?
     @Published private(set) var volume: Int?
     /// nil until the services are known; false means only battery and volume work.
     @Published private(set) var hasDataChannel: Bool?
@@ -101,6 +103,29 @@ final class BudsManager: NSObject, ObservableObject {
         super.init()
         modelNumber = defaults.string(forKey: "buds.model")
         name = defaults.string(forKey: "buds.name")
+        broadcastModel = defaults.string(forKey: "buds.broadcastModel")
+        if let saved = defaults.dictionary(forKey: "buds.lastBattery") as? [String: Int] {
+            battery = Dictionary(uniqueKeysWithValues: saved.compactMap { key, value in
+                BudsGATT.Part(rawValue: key).map { ($0, value) }
+            })
+            batteryUpdated = defaults.object(forKey: "buds.lastBatteryDate") as? Date
+        }
+    }
+
+    /// Earbuds were found before, so the home screen may look for their battery.
+    var hasKnownEarbuds: Bool { broadcastIdentity != nil || savedIdentifier != nil }
+
+    private func setBattery(_ part: BudsGATT.Part, _ percent: Int?) {
+        var levels = battery
+        levels[part] = percent
+        storeBattery(levels)
+    }
+
+    private func storeBattery(_ levels: [BudsGATT.Part: Int]) {
+        battery = levels
+        batteryUpdated = Date()
+        defaults.set(Dictionary(uniqueKeysWithValues: levels.map { ($0.key.rawValue, $0.value) }), forKey: "buds.lastBattery")
+        defaults.set(batteryUpdated, forKey: "buds.lastBatteryDate")
     }
 
     var isReady: Bool { phase == .ready }
@@ -108,8 +133,13 @@ final class BudsManager: NSObject, ObservableObject {
 
     // MARK: Connecting
 
-    /// Starts Bluetooth on first use, then looks for the earbuds.
-    func start() {
+    /// Screens that want the earbuds now ("page" for the earbuds page, "home" for the home screen).
+    private var watchers: Set<String> = []
+    private var logSearch: Bool { watchers.contains("page") }
+
+    /// Starts Bluetooth on first use, then looks for the earbuds while `who` is on screen.
+    func start(_ who: String = "page") {
+        watchers.insert(who)
         if let central {
             if central.state == .poweredOn, phase != .ready, phase != .connecting { findEarbuds() }
         } else {
@@ -117,8 +147,14 @@ final class BudsManager: NSObject, ObservableObject {
         }
     }
 
-    /// The earbuds page was closed: stop scanning, keep the link if there is one.
-    func pause() {
+    /// `who` left the screen: once nobody watches, stop scanning and keep the link if there is one.
+    func pause(_ who: String = "page") {
+        watchers.remove(who)
+        guard watchers.isEmpty else { return }
+        stopLooking()
+    }
+
+    private func stopLooking() {
         retryTimer?.invalidate()
         retryTimer = nil
         central?.stopScan()
@@ -141,6 +177,10 @@ final class BudsManager: NSObject, ObservableObject {
         savedIdentifier = nil
         broadcastIdentity = nil
         broadcastModel = nil
+        defaults.removeObject(forKey: "buds.broadcastModel")
+        defaults.removeObject(forKey: "buds.lastBattery")
+        defaults.removeObject(forKey: "buds.lastBatteryDate")
+        batteryUpdated = nil
         resetLink()
         phase = .idle
         log.add("耳機：已忘記這副耳機")
@@ -152,23 +192,23 @@ final class BudsManager: NSObject, ObservableObject {
         guard let central, central.state == .poweredOn else { return }
         phase = .searching
         searchStarted = Date()
-        log.add("耳機：開始搜尋")
+        if logSearch { log.add("耳機：開始搜尋") }
         central.scanForPeripherals(withServices: nil, options: nil)
         lookUpConnected()
-        if phase == .searching {
+        if phase == .searching, logSearch {
             log.add("耳機：iOS 目前沒有用藍牙 LE 連著有設定通道或電池服務的裝置，改看附近廣播")
         }
         retryTimer?.invalidate()
         retryTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
             guard let self else { return }
             guard self.isLooking else {
-                if self.phase == .ready { self.pause() }
+                if self.phase == .ready { self.stopLooking() }
                 return
             }
             self.lookUpConnected()
             if self.phase == .searching, Date().timeIntervalSince(self.searchStarted) > 20 {
                 self.phase = .notFound
-                self.log.add("耳機：20 秒內找不到 Galaxy Buds，繼續在背景搜尋")
+                if self.logSearch { self.log.add("耳機：20 秒內找不到 Galaxy Buds，繼續在背景搜尋") }
             }
         }
     }
@@ -205,19 +245,24 @@ final class BudsManager: NSObject, ObservableObject {
         levels[.left] = b.left
         levels[.right] = b.right
         levels[.chargingCase] = b.chargingCase
-        battery = levels
+        if levels != battery || batteryUpdated.map({ Date().timeIntervalSince($0) > 60 }) ?? true {
+            storeBattery(levels)
+        }
         batteryFromBroadcast = true
-        broadcastModel = b.modelName
+        if broadcastModel != b.modelName {
+            broadcastModel = b.modelName
+            defaults.set(b.modelName, forKey: "buds.broadcastModel")
+        }
         if phase != .broadcastOnly {
             phase = .broadcastOnly
-            log.add("耳機：沒有藍牙 LE 連線，從廣播讀電量：左 \(b.left.map(String.init) ?? "—")、"
-                    + "右 \(b.right.map(String.init) ?? "—")、充電盒 \(b.chargingCase.map(String.init) ?? "—")")
+            if logSearch { log.add("耳機：沒有藍牙 LE 連線，從廣播讀電量：左 \(b.left.map(String.init) ?? "—")、"
+                    + "右 \(b.right.map(String.init) ?? "—")、充電盒 \(b.chargingCase.map(String.init) ?? "—")") }
         }
     }
 
     /// Writes a device to the log once per search, so a shared log shows why earbuds were missed.
     private func note(_ p: CBPeripheral, _ text: String) {
-        guard loggedDevices.count < 40, loggedDevices.insert(p.identifier).inserted else { return }
+        guard logSearch, loggedDevices.count < 40, loggedDevices.insert(p.identifier).inserted else { return }
         log.add("耳機搜尋：\(p.name ?? "（沒有名稱）") \(p.identifier.uuidString.prefix(8)) \(text)")
     }
 
@@ -372,7 +417,7 @@ extension BudsManager: CBCentralManagerDelegate {
             let manufacturer = (advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data) ?? Data()
             let uuids = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []).map(\.uuidString)
             let signature = "\(connectable) \(manufacturer.count) \(uuids) \(serviceData.keys.map(\.uuidString).sorted())"
-            if loggedAdverts[p.identifier] != signature, advertLogLines < 60 {
+            if logSearch, loggedAdverts[p.identifier] != signature, advertLogLines < 60 {
                 loggedAdverts[p.identifier] = signature
                 advertLogLines += 1
                 let hex = manufacturer.prefix(48).map { String(format: "%02x", $0) }.joined()
@@ -456,7 +501,7 @@ extension BudsManager: CBPeripheralDelegate {
         guard p == peripheral, d.uuid == Self.presentationFormat, let c = d.characteristic,
               let data = d.value as? Data, let part = BudsGATT.batteryPart(presentationFormat: [UInt8](data)) else { return }
         batteryParts[ObjectIdentifier(c)] = part
-        if let value = c.value, let percent = BudsGATT.batteryPercent([UInt8](value)) { battery[part] = percent }
+        if let value = c.value, let percent = BudsGATT.batteryPercent([UInt8](value)) { setBattery(part, percent) }
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
@@ -465,7 +510,7 @@ extension BudsManager: CBPeripheralDelegate {
         switch c.uuid {
         case Self.batteryLevel:
             guard let part = batteryParts[ObjectIdentifier(c)] else { return }   // labelled once its 2904 is read
-            battery[part] = BudsGATT.batteryPercent(bytes)
+            setBattery(part, BudsGATT.batteryPercent(bytes))
         case Self.modelNumberChar:
             let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .controlCharacters.union(.whitespaces))
             modelNumber = text

@@ -17,6 +17,7 @@ struct HealthView: View {
     @State private var day = Calendar.current.startOfDay(for: Date())
     @State private var anchor = Date()
     @State private var showScanner = false
+    @ObservedObject private var buds = BudsManager.shared
 
     var body: some View {
         ScrollView {
@@ -29,6 +30,11 @@ struct HealthView: View {
                         Button("搜尋 Galaxy Fit3") { showScanner = true }
                             .buttonStyle(.borderedProminent)
                     }
+                }
+
+                if buds.hasKnownEarbuds, !buds.battery.isEmpty {
+                    NavigationLink { BudsView() } label: { BudsBatteryCard(buds: buds) }
+                        .buttonStyle(.plain)
                 }
 
                 Picker("範圍", selection: $scope) {
@@ -55,6 +61,48 @@ struct HealthView: View {
         .navigationTitle("健康資料")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showScanner) { ScannerView() }
+        .onAppear { if buds.hasKnownEarbuds { buds.start("home") } }
+        .onDisappear { buds.pause("home") }
+    }
+}
+
+/// Galaxy Buds battery on the home screen: left, right and the case.
+private struct BudsBatteryCard: View {
+    @ObservedObject var buds: BudsManager
+
+    var body: some View {
+        Card {
+            HStack(spacing: 6) {
+                Image(systemName: "earbuds").foregroundStyle(.secondary)
+                Text(buds.modelNumber ?? buds.broadcastModel ?? buds.name ?? "Galaxy Buds").font(.headline)
+                Spacer()
+                if let updated = buds.batteryUpdated {
+                    Text(Self.updatedText(updated)).font(.caption).foregroundStyle(.secondary)
+                }
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+            HStack {
+                level("左耳", .left)
+                level("右耳", .right)
+                level("充電盒", .chargingCase)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func level(_ title: String, _ part: BudsGATT.Part) -> some View {
+        let percent = buds.battery[part]
+        return VStack(spacing: 2) {
+            Text(percent.map { "\($0)%" } ?? "—")
+                .font(.title3.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(percent.map { $0 <= 20 ? Color.red : Color.primary } ?? Color.secondary)
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private static func updatedText(_ date: Date) -> String {
+        Date().timeIntervalSince(date) < 120 ? "剛剛更新" : "更新於 \(Fmt.time(date))"
     }
 }
 
