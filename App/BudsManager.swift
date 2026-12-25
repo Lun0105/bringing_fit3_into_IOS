@@ -57,7 +57,10 @@ final class BudsManager: NSObject, ObservableObject {
     private var volumeControl: CBCharacteristic?
     private var volumeCounter: UInt8 = 0
     private var batteryParts: [ObjectIdentifier: BudsGATT.Part] = [:]
-    private var scanTimer: Timer?
+    private var retryTimer: Timer?
+    private var searchStarted = Date.distantPast
+    /// Devices already written to the log while searching, so each shows up once.
+    private var loggedDevices: Set<UUID> = []
     private let log = Logbook.shared
     private let defaults = UserDefaults.standard
 
@@ -100,10 +103,18 @@ final class BudsManager: NSObject, ObservableObject {
         }
     }
 
+    /// The earbuds page was closed: stop scanning, keep the link if there is one.
+    func pause() {
+        retryTimer?.invalidate()
+        retryTimer = nil
+        central?.stopScan()
+    }
+
     func retry() {
         if let p = peripheral, phase != .ready { central?.cancelPeripheralConnection(p) }
         peripheral = nil
         phase = .idle
+        loggedDevices = []
         start()
     }
 
@@ -117,25 +128,49 @@ final class BudsManager: NSObject, ObservableObject {
         log.add("耳機：已忘記這副耳機")
     }
 
+    /// Looks for the earbuds every few seconds while the page is open, the way Pinna does:
+    /// LE Audio earbuds are separate Bluetooth LE devices and one of them may only show up now and then.
     private func findEarbuds() {
         guard let central, central.state == .poweredOn else { return }
         phase = .searching
-        let connected = central.retrieveConnectedPeripherals(withServices: [Self.dataChannelService, Self.batteryService])
-        let candidates = connected.filter { $0.identifier == savedIdentifier || Self.looksLikeBuds($0.name) }
+        searchStarted = Date()
+        log.add("耳機：開始搜尋")
+        central.scanForPeripherals(withServices: nil, options: nil)
+        lookUpConnected()
+        retryTimer?.invalidate()
+        retryTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            guard self.phase == .searching || self.phase == .notFound else {
+                if self.phase == .ready { self.pause() }
+                return
+            }
+            self.lookUpConnected()
+            if self.phase == .searching, Date().timeIntervalSince(self.searchStarted) > 20 {
+                self.phase = .notFound
+                self.log.add("耳機：20 秒內找不到 Galaxy Buds，繼續在背景搜尋")
+            }
+        }
+    }
+
+    /// Earbuds iOS already has a Bluetooth LE link with. Any device with the Samsung data
+    /// channel counts, whatever its name; battery-only devices must look like earbuds.
+    private func lookUpConnected() {
+        guard let central, central.state == .poweredOn, phase == .searching || phase == .notFound else { return }
+        let withDataChannel = central.retrieveConnectedPeripherals(withServices: [Self.dataChannelService])
+        let withBattery = central.retrieveConnectedPeripherals(withServices: [Self.batteryService])
+        for p in withDataChannel { note(p, "iOS 已連線，有 Samsung 設定通道") }
+        for p in withBattery where !withDataChannel.contains(p) { note(p, "iOS 已連線，有電池服務") }
+        let candidates = withDataChannel
+            + withBattery.filter { $0.identifier == savedIdentifier || Self.looksLikeBuds($0.name) }
         if let p = candidates.first(where: { $0.identifier == savedIdentifier }) ?? candidates.first {
             connect(p)
-            return
         }
-        // Not connected right now: scan briefly for earbuds that advertise.
-        log.add("耳機：iOS 目前沒有連著的 Galaxy Buds，掃描附近裝置")
-        central.scanForPeripherals(withServices: nil, options: nil)
-        scanTimer?.invalidate()
-        scanTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
-            guard let self, self.phase == .searching else { return }
-            self.central?.stopScan()
-            self.phase = .notFound
-            self.log.add("耳機：找不到 Galaxy Buds")
-        }
+    }
+
+    /// Writes a device to the log once per search, so a shared log shows why earbuds were missed.
+    private func note(_ p: CBPeripheral, _ text: String) {
+        guard loggedDevices.count < 40, loggedDevices.insert(p.identifier).inserted else { return }
+        log.add("耳機搜尋：\(p.name ?? "（沒有名稱）") \(p.identifier.uuidString.prefix(8)) \(text)")
     }
 
     private static func looksLikeBuds(_ name: String?) -> Bool {
@@ -143,7 +178,7 @@ final class BudsManager: NSObject, ObservableObject {
     }
 
     private func connect(_ p: CBPeripheral) {
-        scanTimer?.invalidate()
+        retryTimer?.invalidate()
         central?.stopScan()
         resetLink()
         peripheral = p
@@ -274,9 +309,20 @@ extension BudsManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDiscover p: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        guard phase == .searching else { return }
+        guard phase == .searching || phase == .notFound else { return }
         let advertised = advertisementData[CBAdvertisementDataLocalNameKey] as? String
-        guard p.identifier == savedIdentifier || Self.looksLikeBuds(p.name) || Self.looksLikeBuds(advertised) else { return }
+        let connectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue ?? false
+        let serviceData = advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data] ?? [:]
+        // The second earbud of an LE Audio pair puts the data channel in its service data.
+        let hasDataChannel = serviceData[Self.dataChannelService] != nil
+        let named = Self.looksLikeBuds(p.name) || Self.looksLikeBuds(advertised)
+        let samsung = (advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data)
+            .map { $0.starts(with: [0x75, 0x00]) } ?? false
+        if named || hasDataChannel || samsung {
+            note(p, "附近廣播：名稱 \(advertised ?? "無")、可連線 \(connectable)、"
+                 + "設定通道 \(hasDataChannel)、Samsung 資料 \(samsung)")
+        }
+        guard connectable, p.identifier == savedIdentifier || named || hasDataChannel else { return }
         connect(p)
     }
 

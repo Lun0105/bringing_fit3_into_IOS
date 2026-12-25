@@ -39,6 +39,7 @@ struct BudsView: View {
             buds.start()
             loadFromSettings()
         }
+        .onDisappear { buds.pause() }
         .onChange(of: buds.volume) { _, value in if let value { volume = Double(value) } }
         .confirmationDialog("讓耳機發出聲音？", isPresented: $confirmFind, titleVisibility: .visible) {
             Button("開始") { buds.findEarbuds(true) }
@@ -89,7 +90,15 @@ struct BudsView: View {
         } header: {
             Text("Galaxy Buds")
         } footer: {
-            if !buds.isReady {
+            if buds.phase == .notFound {
+                Text("""
+                找不到時可以依序試試：
+                1. 打開充電盒蓋，或把耳機戴上，等幾秒。
+                2. 到 iPhone「設定 › 藍牙」，確認耳機顯示「已連線」。
+                3. 按「重新搜尋」。這一頁開著時，App 每 8 秒會再找一次。
+                4. 還是不行，請到齒輪 ⚙︎ →「查看紀錄」，把「耳機」開頭的幾行分享出來。
+                """)
+            } else if !buds.isReady {
                 Text("請先在 iPhone「設定 › 藍牙」連上耳機，並把耳機戴上或打開充電盒。")
             }
         }
