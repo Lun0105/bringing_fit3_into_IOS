@@ -61,6 +61,9 @@ final class BudsManager: NSObject, ObservableObject {
     private var searchStarted = Date.distantPast
     /// Devices already written to the log while searching, so each shows up once.
     private var loggedDevices: Set<UUID> = []
+    /// Last advertisement written to the log per device; a device is logged again when it changes.
+    private var loggedAdverts: [UUID: String] = [:]
+    private var advertLogLines = 0
     private let log = Logbook.shared
     private let defaults = UserDefaults.standard
 
@@ -115,6 +118,8 @@ final class BudsManager: NSObject, ObservableObject {
         peripheral = nil
         phase = .idle
         loggedDevices = []
+        loggedAdverts = [:]
+        advertLogLines = 0
         start()
     }
 
@@ -137,6 +142,9 @@ final class BudsManager: NSObject, ObservableObject {
         log.add("耳機：開始搜尋")
         central.scanForPeripherals(withServices: nil, options: nil)
         lookUpConnected()
+        if phase == .searching {
+            log.add("耳機：iOS 目前沒有用藍牙 LE 連著有設定通道或電池服務的裝置，改看附近廣播")
+        }
         retryTimer?.invalidate()
         retryTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
             guard let self else { return }
@@ -319,8 +327,17 @@ extension BudsManager: CBCentralManagerDelegate {
         let samsung = (advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data)
             .map { $0.starts(with: [0x75, 0x00]) } ?? false
         if named || hasDataChannel || samsung {
-            note(p, "附近廣播：名稱 \(advertised ?? "無")、可連線 \(connectable)、"
-                 + "設定通道 \(hasDataChannel)、Samsung 資料 \(samsung)")
+            let manufacturer = (advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data) ?? Data()
+            let uuids = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []).map(\.uuidString)
+            let signature = "\(connectable) \(manufacturer.count) \(uuids) \(serviceData.keys.map(\.uuidString).sorted())"
+            if loggedAdverts[p.identifier] != signature, advertLogLines < 60 {
+                loggedAdverts[p.identifier] = signature
+                advertLogLines += 1
+                let hex = manufacturer.prefix(48).map { String(format: "%02x", $0) }.joined()
+                log.add("耳機搜尋：\(p.name ?? advertised ?? "（沒有名稱）") \(p.identifier.uuidString.prefix(8)) "
+                        + "附近廣播 RSSI \(RSSI)、可連線 \(connectable)、設定通道 \(hasDataChannel)、"
+                        + "服務 \(uuids.joined(separator: ","))、廠商資料 \(hex)")
+            }
         }
         guard connectable, p.identifier == savedIdentifier || named || hasDataChannel else { return }
         connect(p)
