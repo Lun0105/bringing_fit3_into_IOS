@@ -357,6 +357,8 @@ App 沒辦法讀取 iPhone 的鬧鐘，所以要用「捷徑」自動化：
 - **有連線但沒有通知**：看齒輪 ⚙︎ → 「維護 › 查看紀錄」有沒有 `通知通道就緒`。
 - **健康資料一直沒進來**：紀錄裡搜尋 `HEALTH`。
 - 任何問題都可以在「查看紀錄」右上角分享紀錄內容，貼給我分析。
+- **Xcode 顯示「Cannot find '…' in scope」**：`git pull` 後有新增的程式檔，要在專案根目錄重新執行 `xcodegen`，Xcode 專案才會包含它們，然後再按 ⌘R。
+- **`swift test` 顯示「no such module 'XCTest'」**：終端機用的是 Command Line Tools，裡面沒有 XCTest。改用 Xcode 內附的工具：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`（只影響這一次），或執行一次 `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` 之後直接用 `swift test`。Xcode 不在「應用程式」資料夾時，路徑要換成實際位置。
 - **手環同步的睡眠沒有睡眠階段**：手環只送睡眠的開始和結束時間，以及每分鐘的手腕動作量（和 Samsung Health 匯出檔的 `sleep_raw_data` 格式相同；心跳間隔欄位整晚都是空的）。睡眠階段和分數是 Samsung Health 在手機上用不公開的算法算的。我用 6 晚匯出資料（有原始資料，也有 Samsung 算出的階段）逐分鐘驗證，每次用 5 晚調整、猜剩下 1 晚：
   - 只看手腕動作判斷醒著或睡著（Cole-Kripke 式）：Cohen's kappa 0.02
   - 動作加心率加入睡後經過時間（Walch 2019 式）：kappa 0.08
@@ -402,6 +404,8 @@ Fit3Link/
 ```bash
 cd Fit3Kit && swift test
 ```
+
+出現「no such module 'XCTest'」時，改用 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`（見〈疑難排解〉）。
 
 協定重點：GATT 服務 `0x1A1A`，notify 特徵值 `797ae4e9-2e58-4fe8-b48d-b5c79599fb9b`，write 特徵值 `63e30bad-4206-4596-839f-e47cbf7a4b5d`。分幀使用 CRC-16/ARC，連線時有一次 105 bytes 的交握，應用層沒有加密。詳細格式寫在 `Fit3Kit/Sources/Fit3Kit/` 各檔案開頭的註解。
 
